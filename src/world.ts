@@ -42,6 +42,9 @@ export class FlyWorld {
   private itemViews=new Map<string,{group:THREE.Group;food:THREE.Mesh[];plume:THREE.Mesh|null;label:HTMLElement}>();
   private itemLabels:HTMLElement;
   private showPlumes=false;
+  private selectedItem:string|null=null;
+  private selectionRing=new THREE.Mesh(new THREE.RingGeometry(.84,.92,48),new THREE.MeshBasicMaterial({color:0x426437,side:THREE.DoubleSide,depthWrite:false}));
+  public onSelect:((uid:string|null)=>void)|null=null;
   public onDrop:((kind:WorldItemKind,x:number,z:number)=>void)|null=null;
   public onRemove:((uid:string)=>void)|null=null;
   public onPlace: ((id: Odor, x: number, z: number) => void) | null = null;
@@ -54,6 +57,7 @@ export class FlyWorld {
     this.renderer.domElement.setAttribute('aria-label', 'Interactive three-dimensional fly arena. Drag to orbit, scroll to zoom.');
     this.renderer.domElement.setAttribute('role', 'img');
     host.prepend(this.renderer.domElement);
+    this.selectionRing.rotation.x=-Math.PI/2;this.selectionRing.position.y=.13;this.selectionRing.visible=false;this.scene.add(this.selectionRing);
     this.itemLabels=document.createElement('div');this.itemLabels.className='item-labels';host.append(this.itemLabels);
     this.scene.background = new THREE.Color('#d9e1cf'); this.scene.fog = new THREE.Fog('#d9e1cf', 34, 65);
     this.camera.position.set(18, 22, 22);
@@ -99,7 +103,12 @@ export class FlyWorld {
     }
     this.trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf4f5d9, transparent: true, opacity: .7 })); this.scene.add(this.trail);
     this.resize = new ResizeObserver(() => this.fit()); this.resize.observe(host); this.fit();
-    this.renderer.domElement.addEventListener('pointerup', (e) => this.place(e));
+    // A tap selects/places; drags and multi-touch gestures never edit the world.
+    const pointers=new Set<number>();let startX=0,startY=0,moved=false;
+    this.renderer.domElement.addEventListener('pointerdown',e=>{pointers.add(e.pointerId);if(pointers.size===1){startX=e.clientX;startY=e.clientY;moved=false;}else moved=true;},{capture:true});
+    this.renderer.domElement.addEventListener('pointermove',e=>{if(pointers.size&&Math.hypot(e.clientX-startX,e.clientY-startY)>9)moved=true;});
+    this.renderer.domElement.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);moved=true;});
+    this.renderer.domElement.addEventListener('pointerup',e=>{const tap=pointers.size===1&&!moved&&e.button===0;pointers.delete(e.pointerId);if(tap)this.place(e);});
     this.renderer.domElement.addEventListener('dragover',e=>{if(this.placement)e.preventDefault();});
     this.renderer.domElement.addEventListener('drop',e=>{e.preventDefault();this.place(e);});
   }
@@ -162,6 +171,7 @@ export class FlyWorld {
   }
   update(s: Snapshot, realTime: number) {
     this.syncItems(s.items);
+    const selected=s.items.find(it=>it.uid===this.selectedItem);this.selectionRing.visible=!!selected;if(selected)this.selectionRing.position.set(selected.x,.13,selected.z);
     this.snapshot=s; this.fly.position.set(s.fly.x,groundY,s.fly.z); this.fly.rotation.y=s.fly.heading;
     const feeding=s.behavior==='feeding',tasting=s.behavior==='tasting',mouthActive=feeding||tasting;
     this.proboscis.visible=mouthActive;
@@ -209,20 +219,22 @@ export class FlyWorld {
   clearTrail(){this.trailPoints=[];this.trail.geometry.dispose();this.trail.geometry=new THREE.BufferGeometry();}
   placeSource(id:Odor|null){this.placement=id;this.controls.enabled=id===null;this.renderer.domElement.style.cursor=id?'crosshair':'grab';}
   placeItem(kind:WorldItemKind|'remove'){this.placement=kind;this.controls.enabled=false;this.renderer.domElement.style.cursor='crosshair';}
+  selectItem(uid:string|null){this.selectedItem=uid;this.itemViews.forEach((view,id)=>{view.label.classList.toggle('selected',id===uid);view.label.setAttribute('aria-pressed',String(id===uid));});}
   private place(e:PointerEvent|DragEvent){
-    if(!this.placement)return; const rect=this.renderer.domElement.getBoundingClientRect();
+    const rect=this.renderer.domElement.getBoundingClientRect();
+    if(!this.placement||this.placement==='remove'){
+      // Screen-space targets stay finger-sized even when the camera is zoomed out.
+      const nearest=this.snapshot?.items.map(it=>{const p=new THREE.Vector3(it.x,.4,it.z).project(this.camera);return {uid:it.uid,visible:p.z>=-1&&p.z<=1,d:Math.hypot(rect.left+(p.x*.5+.5)*rect.width-e.clientX,rect.top+(-p.y*.5+.5)*rect.height-e.clientY)};}).filter(it=>it.visible&&it.d<=28).sort((a,b)=>a.d-b.d)[0];
+      if(this.placement==='remove'){if(nearest)this.onRemove?.(nearest.uid);}else this.onSelect?.(nearest?.uid??null);
+      return;
+    }
     this.raycaster.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),this.camera);
     const p=new THREE.Vector3(); if(this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),-.1),p)){
-      if(this.placement==='remove'){
-        const nearest=this.snapshot?.items.filter(it=>Math.hypot(it.x-p.x,it.z-p.z)<1).sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z))[0];
-        if(nearest){this.onRemove?.(nearest.uid);this.placeSource(null);}return;
-      }
       // Ignore drops outside the arena instead of silently placing them at a wall.
       if(Math.abs(p.x)>8||Math.abs(p.z)>8)return;
       const x=THREE.MathUtils.clamp(p.x,-7,7),z=THREE.MathUtils.clamp(p.z,-7,7);
-      if(this.placement==='A'||this.placement==='B')this.onPlace?.(this.placement,x,z);
+      if(this.placement==='A'||this.placement==='B'){this.onPlace?.(this.placement,x,z);this.placeSource(null);}
       else this.onDrop?.(this.placement,x,z);
-      this.placeSource(null);
     }
   }
   private syncItems(items:WorldItem[]){
@@ -242,12 +254,12 @@ export class FlyWorld {
           const index=item.kind.endsWith('a')?0:1;
           plume=new THREE.Mesh(this.plumes[index].geometry.clone(),(this.plumes[index].material as THREE.ShaderMaterial).clone());plume.rotation.x=-Math.PI/2;plume.position.y=.064;plume.visible=this.showPlumes;group.add(plume);
         }
-        const label=document.createElement('span');label.className='world-item-label';this.itemLabels.append(label);
+        const label=document.createElement('button');label.type='button';label.className='world-item-label';label.onclick=()=>this.onSelect?.(item.uid);label.setAttribute('aria-pressed','false');this.itemLabels.append(label);
         view={group,food,plume,label};this.itemViews.set(item.uid,view);this.scene.add(group);
       }
       view.group.position.set(item.x,0,item.z);view.food.forEach((mesh,i)=>mesh.visible=i<item.foodPortions);
       const pos=new THREE.Vector3(item.x,.95,item.z).project(this.camera);view.label.style.left=`${(pos.x*.5+.5)*this.host.clientWidth}px`;view.label.style.top=`${(-pos.y*.5+.5)*this.host.clientHeight}px`;
-      view.label.hidden=pos.z>1||pos.z< -1;
+      view.label.hidden=pos.z>1||pos.z< -1;view.label.classList.toggle('selected',item.uid===this.selectedItem);view.label.setAttribute('aria-pressed',String(item.uid===this.selectedItem));
       view.label.textContent=item.kind==='rock'?'Rock':`${item.kind.startsWith('food')?'Food':'Scent'} ${item.kind.endsWith('a')?'A':'B'}${item.kind.startsWith('food')?` · ${item.foodPortions}`:''}`;
     }
   }

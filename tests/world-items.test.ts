@@ -281,3 +281,129 @@ test('evaluate() remains an isolated sensory-choice probe unaffected by placed i
 
   assert.deepEqual(withItems, withoutItems, 'evaluate() must not be influenced by placed items (isolated probe)');
 });
+
+test('restoreItem undoes a removeItem call for a depleted food item, preserving portions and memory', () => {
+  const lab = createLab(20);
+  lab.setRewardOdor('A');
+  const { fly } = lab.snapshot();
+  const uid = lab.addItem('food-a', fly.x, fly.z)!;
+  lab.step(1 / 60); // consumes one portion (6 -> 5)
+  const removed = lab.snapshot().items.find((it) => it.uid === uid)!;
+  assert.equal(removed.foodPortions, 5);
+
+  const weightsBefore = lab.snapshot().brain.weights;
+  const historyBefore = lab.snapshot().history;
+  const trialBefore = lab.snapshot().trial;
+  const mealsBefore = lab.snapshot().meals;
+
+  lab.removeItem(uid);
+  assert.equal(lab.snapshot().items.length, 0);
+
+  const restoredUid = lab.restoreItem(removed);
+  assert.equal(restoredUid, uid, 'restore must return the same uid');
+  const after = lab.snapshot();
+  assert.equal(after.items.length, 1);
+  const restored = after.items[0];
+  assert.equal(restored.uid, uid);
+  assert.equal(restored.kind, 'food-a');
+  assert.equal(restored.x, removed.x);
+  assert.equal(restored.z, removed.z);
+  assert.equal(restored.foodPortions, 5, 'restore must preserve depleted portions, never refill');
+  assert.deepEqual(after.brain.weights, weightsBefore, 'restore must not touch learned weights');
+  assert.deepEqual(after.history, historyBefore, 'restore must not touch history');
+  assert.equal(after.trial, trialBefore, 'restore must not touch trial counter');
+  assert.equal(after.meals, mealsBefore, 'restore must not touch meal counter');
+});
+
+test('restoreItem rejects a duplicate uid without mutating state', () => {
+  const lab = createLab(21);
+  const uid = lab.addItem('scent-a', 2, 2)!;
+  const before = lab.snapshot().items;
+  const weightsBefore = lab.snapshot().brain.weights;
+
+  const result = lab.restoreItem({ uid, kind: 'rock', x: 5, z: 5, foodPortions: 0 });
+  assert.equal(result, null, 'duplicate uid must be refused');
+  assert.deepEqual(lab.snapshot().items, before);
+  assert.deepEqual(lab.snapshot().brain.weights, weightsBefore);
+});
+
+test('restoreItem rejects invalid items without mutating state', () => {
+  const lab = createLab(22);
+  const before = lab.snapshot().items;
+
+  // @ts-expect-error deliberately invalid kind for a runtime validation check
+  assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'lava', x: 0, z: 0, foodPortions: 0 }), null);
+  assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'rock', x: NaN, z: 0, foodPortions: 0 }), null);
+  assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'rock', x: 0, z: Infinity, foodPortions: 0 }), null);
+  assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'rock', x: 8, z: 0, foodPortions: 0 }), null, 'out of [-7,7] bounds');
+  assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'rock', x: 0, z: 0, foodPortions: 1 }), null, 'nonzero portions for non-food');
+  assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'food-a', x: 0, z: 0, foodPortions: 1.5 }), null, 'noninteger food portions');
+  assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'food-a', x: 0, z: 0, foodPortions: -1 }), null, 'negative food portions');
+  assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'food-a', x: 0, z: 0, foodPortions: 7 }), null, 'food portions above max');
+  assert.equal(lab.restoreItem({ uid: 'item-0', kind: 'rock', x: 0, z: 0, foodPortions: 0 }), null, 'malformed uid: item-0');
+  assert.equal(lab.restoreItem({ uid: 'item-01', kind: 'rock', x: 0, z: 0, foodPortions: 0 }), null, 'malformed uid: leading zero');
+  assert.equal(lab.restoreItem({ uid: 'widget-5', kind: 'rock', x: 0, z: 0, foodPortions: 0 }), null, 'malformed uid: wrong prefix');
+
+  assert.deepEqual(lab.snapshot().items, before, 'no invalid restore may mutate physical state');
+});
+
+test('restoreItem enforces the 16-item cap and placement/overlap/rock conflicts, and does not remove other items on success', () => {
+  const lab2 = createLab(23);
+  const placedUids: string[] = [];
+  // 8 columns x 2 rows spaced 2 apart, matching the addItem cap test's
+  // known-safe layout (clear of default base dishes and each other).
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < 8; col++) {
+      const uid = lab2.addItem('scent-a', -7 + col * 2, 4 + row * 2)!;
+      assert.ok(uid);
+      placedUids.push(uid);
+    }
+  }
+  assert.equal(lab2.snapshot().items.length, 16);
+
+  // Cap: restoring one more (distinct, non-overlapping) item must be refused while at capacity.
+  const capResult = lab2.restoreItem({ uid: 'item-9999', kind: 'rock', x: 0, z: -6, foodPortions: 0 });
+  assert.equal(capResult, null, 'restore must respect the 16-item cap');
+  assert.equal(lab2.snapshot().items.length, 16);
+
+  // Free a slot, then verify overlap/rock conflicts are refused and success removes no other item.
+  const freedUid = placedUids[0];
+  lab2.removeItem(freedUid);
+  assert.equal(lab2.snapshot().items.length, 15);
+
+  // Reposition conflict: overlapping an existing item is refused.
+  const overlapping = lab2.snapshot().items[0];
+  const overlapResult = lab2.restoreItem({ uid: freedUid, kind: 'scent-a', x: overlapping.x + 0.1, z: overlapping.z, foodPortions: 0 });
+  assert.equal(overlapResult, null, 'restore must refuse overlapping placement');
+  assert.equal(lab2.snapshot().items.length, 15);
+
+  // Rock-vs-fly / rock-vs-dish conflicts, same as addItem.
+  const { fly, sources } = lab2.snapshot();
+  assert.equal(lab2.restoreItem({ uid: freedUid, kind: 'rock', x: fly.x, z: fly.z, foodPortions: 0 }), null);
+  assert.equal(lab2.restoreItem({ uid: freedUid, kind: 'rock', x: sources[0].x, z: sources[0].z, foodPortions: 0 }), null);
+  assert.equal(lab2.snapshot().items.length, 15);
+
+  // A clean, non-conflicting restore succeeds and removes no other item.
+  const itemsBeforeSuccess = lab2.snapshot().items;
+  const restored = lab2.restoreItem({ uid: freedUid, kind: 'scent-a', x: -7, z: -7, foodPortions: 0 });
+  assert.equal(restored, freedUid);
+  const afterSuccess = lab2.snapshot().items;
+  assert.equal(afterSuccess.length, 16);
+  for (const it of itemsBeforeSuccess) {
+    assert.ok(afterSuccess.some((a) => a.uid === it.uid && a.x === it.x && a.z === it.z), `item ${it.uid} must survive a successful restore`);
+  }
+});
+
+test('restoreItem generates future addItem uids that avoid the restored numeric uid', () => {
+  const lab = createLab(24);
+  const uid = lab.addItem('scent-a', 1, 1)!; // "item-1"
+  lab.removeItem(uid);
+  const restored = lab.restoreItem({ uid: 'item-50', kind: 'scent-a', x: 1, z: 1, foodPortions: 0 });
+  assert.equal(restored, 'item-50');
+
+  const nextUid = lab.addItem('scent-a', -1, -1);
+  assert.ok(nextUid, 'expected a uid to be returned');
+  assert.notEqual(nextUid, 'item-50', 'a fresh addItem uid must never collide with a restored numeric uid');
+  const ids = lab.snapshot().items.map((it) => it.uid);
+  assert.equal(new Set(ids).size, ids.length, 'all uids must remain unique');
+});

@@ -13,7 +13,7 @@ import { createIcons, Play, Pause, RotateCcw, Scan, Orbit, Eye, EyeOff, ArrowLef
 import { createLab } from './simulation/engine';
 import { FlyWorld } from './world';
 import { BrainInspector, drawHistory } from './inspector';
-import type { Odor, Snapshot, WorldItemKind } from './simulation/types';
+import type { Odor, Snapshot, WorldItemKind, WorldItem } from './simulation/types';
 
 const icon=(name:string)=>`<i data-lucide="${name}" aria-hidden="true"></i>`;
 document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
@@ -134,7 +134,7 @@ $('condition').onclick=()=>{
 $('refill').onclick=()=>{if(typeof lab.refillFood==='function'){lab.refillFood();notify('Dishes refilled. Learned memory is unchanged.');update(lab.snapshot());}};
 $('swap').onclick=()=>{lab.swapSources();world?.clearTrail();notify('Sources swapped. The controller still receives scent concentrations only.');};
 $('reset-memory').onclick=()=>{lab.resetMemory();invalidateProbe();notify('Learned weights reset to zero. The world and reward rule stay the same.');update(lab.snapshot());};
-for(const odor of ['A','B'] as const)$(`move-${odor.toLowerCase()}`).onclick=()=>{if(!world){notify('Moving sources requires WebGL. Try Swap locations instead.');return;}world.placeSource(odor);$('world-hint').textContent=`Click inside the arena to place scent ${odor} · Esc to cancel`;notify(`Click the ground to move scent ${odor}.`);};
+for(const odor of ['A','B'] as const)$(`move-${odor.toLowerCase()}`).onclick=()=>{if(!world){notify('Moving sources requires WebGL. Try Swap locations instead.');return;}endPlacement();world.placeSource(odor);$('world-hint').textContent=`Click inside the arena to place scent ${odor} · Esc to cancel`;notify(`Click the ground to move scent ${odor}.`);};
 if(world)world.onPlace=(id,x,z)=>{lab.moveSource(id,x,z);$('world-hint').textContent='Drag to orbit · scroll to explore';notify(`Scent ${id} moved. No location data is sent to the controller.`);};
 window.addEventListener('keydown',e=>{if(e.key==='Escape'){world?.placeSource(null);$('world-hint').textContent='Drag to orbit · scroll to explore';}if(e.code==='Space'&&e.target===document.body){e.preventDefault();running=!running;playback();}});
 $('evaluate').onclick=()=>{
@@ -152,26 +152,53 @@ $('info-dialog').addEventListener('click',e=>{if(e.target===$('info-dialog'))$<H
 Object.assign(window,{flyLab:{snapshot:()=>lab.snapshot(),evaluate:()=>lab.evaluate()}});
 
 const itemNames:Record<WorldItemKind,string>={'food-a':'Food A','food-b':'Food B','scent-a':'Scent A','scent-b':'Scent B',rock:'Rock'};
+// Keep the tools beside the scene, including in the stacked phone layout.
+const panel=document.querySelector<HTMLElement>('.world-panel')!;
+const stage=document.createElement('div');stage.className='world-stage';while(panel.firstChild)stage.append(panel.firstChild);panel.append(stage);
+const workbench=document.querySelector<HTMLElement>('.world-workbench')!;panel.append(workbench);
+workbench.querySelector('h2')!.textContent='Build your world';
+workbench.querySelector('.world-shelf-title p')!.textContent='Choose a tool, then tap the ground. Tap an object to remove it.';
+$('remove-object').hidden=true;
+const actionBar=document.createElement('div');actionBar.className='object-actions';actionBar.innerHTML='<span id="selected-object">Tap an object or its label to select it.</span><button id="delete-selected" hidden>Remove</button><button id="deselect-object" hidden>Done</button><button id="undo-removal" hidden>Undo removal</button>';workbench.querySelector('.object-shelf')!.after(actionBar);
+const editHint=document.createElement('div');editHint.className='edit-hint';editHint.hidden=true;editHint.innerHTML='<span id="edit-hint-text"></span><button id="finish-edit">Done placing</button>';$('world').append(editHint);
+let selectedUid:string|null=null,activeTool:WorldItemKind|null=null,removedItem:WorldItem|null=null;
 let inventoryKey='';
 function updateInventory(s:Snapshot){
   const key=JSON.stringify(s.items);if(key===inventoryKey)return;inventoryKey=key;
   $('item-count').textContent=`${s.items.length} / 16 objects`;
   $('item-inventory').innerHTML=s.items.length?s.items.map(item=>`<div><span>${itemNames[item.kind]} · (${item.x.toFixed(1)}, ${item.z.toFixed(1)})${item.kind.startsWith('food')?` · ${item.foodPortions} bites`:''}</span><button data-remove="${item.uid}" aria-label="Remove ${itemNames[item.kind]} at ${item.x.toFixed(1)}, ${item.z.toFixed(1)}">Remove</button></div>`).join(''):'<p>No added objects yet. The two original dishes stay in place.</p>';
-  $('item-inventory').querySelectorAll<HTMLButtonElement>('[data-remove]').forEach(button=>button.onclick=()=>{lab.removeItem(button.dataset.remove!);update(lab.snapshot());});
+  $('item-inventory').querySelectorAll<HTMLButtonElement>('[data-remove]').forEach(button=>button.onclick=()=>removeObject(button.dataset.remove!));
+  if(selectedUid){const item=s.items.find(it=>it.uid===selectedUid);if(!item)selectObject(null);else $('selected-object').textContent=`${itemNames[item.kind]} selected${item.kind.startsWith('food')?` · ${item.foodPortions} bites left`:''}`;}
 }
-function endPlacement(){world?.placeSource(null);$('cancel-placement').hidden=true;document.querySelectorAll('[data-drop]').forEach(e=>e.classList.remove('selected'));$('world-hint').textContent='Drag to orbit · scroll to explore';}
+function endPlacement(){$('placement-message').textContent='Food follows the reward association. Rocks block movement, not scent.';activeTool=null;world?.placeSource(null);editHint.hidden=true;panel.classList.remove('editing');$('cancel-placement').hidden=true;document.querySelectorAll('[data-drop]').forEach(e=>{e.classList.remove('selected');e.setAttribute('aria-pressed','false');});$('world-hint').textContent='Drag to orbit · tap an object to select';}
+function selectObject(uid:string|null){
+  endPlacement();selectedUid=uid;world?.selectItem(uid);const item=lab.snapshot().items.find(it=>it.uid===uid);
+  $('delete-selected').hidden=!item;$('deselect-object').hidden=!item;
+  $('selected-object').textContent=item?`${itemNames[item.kind]} selected${item.kind.startsWith('food')?` · ${item.foodPortions} bites left`:''}`:'Tap an object or its label to select it.';
+}
+function removeObject(uid:string){
+  const item=lab.snapshot().items.find(it=>it.uid===uid);if(!item)return;
+  removedItem={...item};lab.removeItem(uid);selectObject(null);$('undo-removal').hidden=false;update(lab.snapshot());
+  $('placement-message').textContent=`${itemNames[item.kind]} removed. Undo is available.`;notify(`${itemNames[item.kind]} removed.`);
+}
 function dropObject(kind:WorldItemKind,x:number,z:number){
   const uid=lab.addItem(kind,x,z);const message=uid?`${itemNames[kind]} placed. ${kind==='rock'?'The fly must move around it.':kind.startsWith('scent')?'This adds smell, without a food reward.':'Its taste follows the selected reward association.'}`:'Cannot place here. Keep objects 1.5 units apart; rocks need space from the fly and dishes. Limit: 16.';
-  $('placement-message').textContent=message;notify(message);endPlacement();update(lab.snapshot());
+  $('placement-message').textContent=message;notify(message);update(lab.snapshot());
+  if(activeTool){$('edit-hint-text').textContent=uid?`${itemNames[kind]} placed. Tap to place another.`:'Too close or full. Try another spot.';}
 }
 document.querySelectorAll<HTMLButtonElement>('[data-drop]').forEach(button=>{
-  const select=()=>{if(!world){notify('Use keyboard placement below; WebGL is unavailable.');return;}endPlacement();const kind=button.dataset.drop as WorldItemKind;world.placeItem(kind);button.classList.add('selected');$('cancel-placement').hidden=false;$('placement-message').textContent=`Place ${itemNames[kind]}: click empty ground in the arena. Esc cancels.`;$('world-hint').textContent=`Place ${itemNames[kind]} · Esc to cancel`;$<HTMLSelectElement>('object-kind').value=kind;refreshSelects();};
-  button.onclick=()=>{select();$('world').scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});};button.ondragstart=e=>{select();e.dataTransfer?.setData('text/plain',button.dataset.drop!);};
+  button.setAttribute('aria-pressed','false');
+  const select=()=>{if(!world){notify('Use keyboard placement below; WebGL is unavailable.');return;}selectObject(null);const kind=button.dataset.drop as WorldItemKind;activeTool=kind;world.placeItem(kind);button.classList.add('selected');button.setAttribute('aria-pressed','true');panel.classList.add('editing');editHint.hidden=false;$('edit-hint-text').textContent=`Tap empty ground to place ${itemNames[kind]}.`;$('placement-message').textContent='Tap to place more than one. Done placing returns to camera controls.';$<HTMLSelectElement>('object-kind').value=kind;refreshSelects();};
+  button.onclick=()=>{if(activeTool===button.dataset.drop){endPlacement();return;}select();panel.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});};button.ondragstart=e=>{select();e.dataTransfer?.setData('text/plain',button.dataset.drop!);};
 });
-if(world){world.onDrop=dropObject;world.onRemove=uid=>{lab.removeItem(uid);endPlacement();update(lab.snapshot());notify('Object removed. Memory is preserved.');};}
+if(world){world.onDrop=dropObject;world.onRemove=removeObject;world.onSelect=selectObject;}
+$('delete-selected').onclick=()=>{if(selectedUid)removeObject(selectedUid);};
+$('deselect-object').onclick=()=>selectObject(null);
+$('undo-removal').onclick=()=>{if(!removedItem)return;const uid=lab.restoreItem(removedItem);if(uid){removedItem=null;$('undo-removal').hidden=true;update(lab.snapshot());selectObject(uid);$('placement-message').textContent='Object restored. Remaining food and learned memory are unchanged.';notify('Restored with its remaining food and memory unchanged.');}else notify('Cannot restore here right now. Clear space around the original spot and try again.');};
+$('finish-edit').onclick=endPlacement;
 $('cancel-placement').onclick=endPlacement;
 $('remove-object').onclick=()=>{if(!world)return;endPlacement();world.placeItem('remove');$('cancel-placement').hidden=false;$('placement-message').textContent='Click an added object to remove it. Original dishes can be moved with the controls below.';};
-$('clear-objects').onclick=()=>{lab.clearItems();endPlacement();update(lab.snapshot());notify('Added objects cleared. Original dishes and memory remain.');};
+$('clear-objects').onclick=()=>{lab.clearItems();removedItem=null;$('undo-removal').hidden=true;selectObject(null);update(lab.snapshot());notify('Added objects cleared. Original dishes and memory remain.');};
 $('coordinate-place').onsubmit=e=>{e.preventDefault();dropObject($<HTMLSelectElement>('object-kind').value as WorldItemKind,Number($<HTMLInputElement>('object-x').value),Number($<HTMLInputElement>('object-z').value));};
 window.addEventListener('keydown',e=>{if(e.key==='Escape')endPlacement();});
 const lesson=mountLesson($('learn-page'),()=>lab.snapshot());

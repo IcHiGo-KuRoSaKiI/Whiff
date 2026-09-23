@@ -54,4 +54,15 @@ export interface LabEngine {
   addItem(kind: WorldItemKind, x: number, z: number): string | null;
   removeItem(uid: string): void;
   clearItems(): void;
+  /**
+   * Restores a single previously-removed item, undoing one removeItem call.
+   * Preserves the given uid, kind, coords and foodPortions exactly (no
+   * refill, no coordinate re-clamping beyond validation, no weight/trial/
+   * meal changes). Shares addItem's placement constraints (cap, bounds,
+   * overlap, rock/fly/dish separation) plus uid validation (must match the
+   * "item-N" positive-integer format and not collide with an existing
+   * item). Returns the restored uid, or null if the restore was refused
+   * (in which case no physical or learned state changes).
+   */
+  restoreItem(item: WorldItem): string | null;
 }
