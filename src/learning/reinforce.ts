@@ -117,3 +117,15 @@ export function learnFromBatch(policy: Policy, batch: { input: number[]; guess: 
   }
   return next;
 }
+
+/** Smooths a noisy score series with a trailing window, preserving one output per input point. */
+export function movingAverage(values: number[], windowSize = 5): number[] {
+  const width = Math.max(1, Math.floor(windowSize));
+  if (width === 1) return [...values];
+  let sum = 0;
+  return values.map((value, i) => {
+    sum += value;
+    if (i >= width) sum -= values[i - width];
+    return sum / Math.min(i + 1, width);
+  });
+}

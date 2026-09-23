@@ -3,7 +3,7 @@
  * told one visible guess and one visible nudge at a time.
  */
 import {
-  createPolicy, confidence, rollGuess, learnFromReward, learnFromBatch, recordJudgedStep,
+  createPolicy, confidence, rollGuess, learnFromReward, learnFromBatch, recordJudgedStep, movingAverage,
   type Policy, type RewardStep, type JudgedRewardStep,
 } from './reinforce';
 import { createPerceptron, learn, type Perceptron } from './perceptron';
@@ -64,10 +64,11 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
   let autoStep: JudgedRewardStep | null = null;
   let autoPhase: AutoPhase = 'idle';
   let autoRecent: boolean[] = [];
-  let autoMessage = 'Fresh knobs. Press “Play it slowly” and I’ll show every part of one guess.';
+  let autoMessage = 'Fresh knobs. Tap “Next step” to present it yourself, or Play to let it run.';
   let speed: Speed = 'normal';
   let run: AutoRun | null = null;
   let autoFlashes = new Map<number, 'up' | 'down'>();
+  let secretRevealed = false;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   host.innerHTML = `
@@ -106,15 +107,16 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
   </section>
 
   <section class="chapter reward-auto-chapter" id="rw-2">
-    ${chapterHead(2, 'Auto mode, one guess at a time.', 'I can give the thumbs myself. This time I’ll leave every step on screen long enough to point at it.')}
+    ${chapterHead(2, 'Auto mode, one guess at a time.', 'You were the judge a minute ago. Now a robot judge with a secret does it. I’ll leave every step on screen long enough to point at it.')}
     <div class="reward-secret" id="reward-secret"></div>
     <div class="auto-dock reward-auto-dock">
       <div class="auto-controls">
-        <button class="lesson-primary" id="auto-play">Play it slowly</button>
-        <button class="lesson-secondary" id="reward-auto-pause" disabled>Pause</button>
-        <button class="lesson-secondary" id="reward-auto-stop" disabled>Stop</button>
-        <button class="lesson-secondary" id="auto-skip">Skip to 3,000</button>
-        <div class="speed" role="group" aria-label="Playback speed">${(['slow', 'normal', 'fast'] as Speed[]).map((s) => `<button data-reward-speed="${s}" aria-pressed="${s === speed}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>
+        <button class="lesson-primary" id="auto-next">Next step</button>
+        <button class="lesson-primary" id="auto-play">Play</button>
+        <button class="lesson-secondary" id="reward-auto-pause" hidden disabled>Pause</button>
+        <button class="lesson-secondary" id="reward-auto-stop" hidden disabled>Stop</button>
+        <button class="lesson-secondary auto-skip" id="auto-skip">Skip to 3,000</button>
+        <details class="reward-options"><summary>Playback options</summary><div class="speed" role="group" aria-label="Playback speed">${(['slow', 'normal', 'fast'] as Speed[]).map((s) => `<button data-reward-speed="${s}" aria-pressed="${s === speed}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div></details>
       </div>
       <p class="auto-status" id="auto-status" aria-live="polite"></p>
       <div class="reward-auto-layout">
@@ -122,11 +124,12 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
         <div class="reward-race-panel">
           <h3>The same stream, four ways</h3>
           <svg class="race" id="race" viewBox="0 0 360 220" role="img" aria-label="How often each learner is right as guesses increase"></svg>
-          <div class="race-explain">
+          <p class="race-winner" id="race-winner" hidden></p>
+          <details class="race-details"><summary>What the lines mean</summary><div class="race-explain">
             <p><i class="k-reward"></i><strong>Green</strong> gets one 👍/👎 after every guess.</p>
             <p><i class="k-told"></i><strong>Blue</strong> is a cheat that’s told the right answer every time.</p>
             <p><i class="k-blame"></i><strong>Three faded lines</strong> get only one thumb per five guesses, so they can’t tell which guess was wrong.</p>
-          </div>
+          </div></details>
         </div>
       </div>
       <div class="auto-tally">
@@ -158,6 +161,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
       <article><h3>Recommendation feeds</h3><p>Watching can act like a 👍. Skipping can act like a 👎. The feed nudges what it shows next.</p></article>
       <article><h3>Robots learning to walk</h3><p>The reward can be how far the robot got. Each try nudges the moves that made progress more likely.</p></article>
       <article><h3>My fly</h3><p>Food is its 👍. Bitter is its 👎. It nudges real mushroom-body synapses instead of these sixteen knobs.</p><a href="#arena">Go watch the fly ↗</a></article>
+      <article class="menace-card"><h3>Matchboxes before screens</h3><p>Donald Michie’s MENACE (1961) learned noughts and crosses with 304 matchboxes of coloured beads. A win added 3 beads to each move it played, a draw added 1, and a loss removed the bead played. Same idea as my knobs, with beads.</p><a href="https://en.wikipedia.org/wiki/Matchbox_Educable_Noughts_and_Crosses_Engine" target="_blank" rel="noreferrer">Read about MENACE ↗</a></article>
     </div>
   </section>`;
 
@@ -178,17 +182,21 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     roll = rollGuess(policy, current, rng);
   }
 
+  const dieIcon = () => `<svg class="die-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="1.5" y="1.5" width="17" height="17" rx="4"/><circle cx="6" cy="6" r="1.3"/><circle cx="14" cy="6" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="6" cy="14" r="1.3"/><circle cx="14" cy="14" r="1.3"/></svg>`;
+
+  function decisionVisual(c: number, dice: number, guess: 0 | 1) {
+    const explored = (guess ? c : 1 - c) < 0.5 - 1e-9;
+    const below = dice < c;
+    return `<div class="decision-sequence">
+      <div class="probability-read"><span class="decision-label">How sure</span><div class="probability-bar" role="img" aria-label="${pct(c)} chance of YES and ${pct(1 - c)} chance of NO"><i class="yes-chance" style="width:${(c * 100).toFixed(1)}%"></i><i class="no-chance"></i></div><p><strong>${pct(c)}</strong> chance of YES</p></div>
+      <div class="dice-read"><span class="decision-label">Dice roll</span><div class="dice-track" role="img" aria-label="Dice rolled ${dice.toFixed(2)}; YES cutoff is ${c.toFixed(2)}"><i class="yes-zone" style="width:${(c * 100).toFixed(1)}%"></i><i class="dice-cut" style="left:${(c * 100).toFixed(1)}%"></i><i class="roll-pin" style="left:${(dice * 100).toFixed(1)}%">${dieIcon()}</i></div><p>${dice.toFixed(2)} ${below ? 'below' : 'above'} the ${c.toFixed(2)} cutoff</p></div>
+      <div class="guess-decision ${guess ? 'yes' : 'no'}"><span class="decision-label">Decision</span><strong>${guess ? 'YES' : 'NO'}</strong></div>
+      <p class="decision-why">It’s ${pct(c)} sure of YES. Dice says ${dice.toFixed(2)}. That’s ${below ? 'below' : 'above'} ${c.toFixed(2)}, so this time it says ${guess ? 'YES' : 'NO'}.${explored ? ' That’s exploring: it picked the less likely answer.' : ''}</p>
+    </div>`;
+  }
+
   function drawGuess() {
-    const c = roll.confidence, g = roll.guess;
-    const sure = g ? c : 1 - c;
-    const explored = sure < 0.5 - 1e-9;
-    const at = (1 - roll.roll) * 100;
-    $('guess-card').innerHTML = `<div class="guess-line"><span>I think:</span><strong class="${g ? 'yes' : 'no'}">${g ? 'Yes' : 'No'}</strong></div>
-      <div class="sure-bar" role="img" aria-label="${pct(1 - c)} no, ${pct(c)} yes, dice landed in the ${g ? 'yes' : 'no'} part">
-        <span class="no-part" style="width:${((1 - c) * 100).toFixed(1)}%">${1 - c >= 0.16 ? `No ${pct(1 - c)}` : ''}</span><span class="yes-part">${c >= 0.16 ? `Yes ${pct(c)}` : ''}</span>
-        <i class="dice" style="left:${at.toFixed(1)}%"><b>🎲</b></i>
-      </div>
-      <p class="dice-note">${Math.abs(c - 0.5) < 0.03 ? 'Coin flip: it has no clue yet.' : explored ? `<b>It went with the less likely answer.</b> That’s exploring: without the occasional long shot it would never find out it’s wrong.` : `The dice landed in the ${g ? 'yes' : 'no'} part, ${pct(sure)} of the bar.`}</p>`;
+    $('guess-card').innerHTML = decisionVisual(roll.confidence, roll.roll, roll.guess);
   }
 
   function drawKnobs() {
@@ -207,7 +215,24 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
 
   function drawSecret() {
     const shape = shapeById(activeShape);
-    $('reward-secret').innerHTML = `<div><h3>I’ve got a secret rule: <em>is it ${withArticle(shape.name)}?</em></h3><p>The machine never sees the rule. It looks at a pattern, rolls a guess, and a judge who knows the rule gives it 👍 or 👎. That’s all it ever gets. Can it work out my secret from thumbs alone?</p><small>One light off still counts.</small></div><figure>${miniGrid(shape.pixels, 'bright', 'big')}<figcaption><i class="secret-lock" aria-hidden="true"></i>the machine can’t see this</figcaption></figure>`;
+    if (secretRevealed) {
+      $('reward-secret').classList.add('is-revealed');
+      $('reward-secret').innerHTML = `<div class="secret-punchline"><span>It was:</span><h3>Is it ${withArticle(shape.name)}?</h3><strong>It worked that out from thumbs alone.</strong></div><figure>${miniGrid(shape.pixels, 'bright', 'big')}<figcaption>The secret the machine never saw</figcaption></figure>`;
+      return;
+    }
+    $('reward-secret').classList.remove('is-revealed');
+    const oneOff = [...shape.pixels];
+    oneOff[oneOff.findIndex(Boolean)] = 0;
+    const examples = detectionStream(shape, 401);
+    let junk = examples();
+    while (isShape(junk, shape)) junk = examples();
+    const cards = [
+      { input: shape.pixels, thumb: '👍', tone: 'up' },
+      { input: junk, thumb: '👎', tone: 'down' },
+      { input: oneOff, thumb: '👍', tone: 'up' },
+    ];
+    $('reward-secret').innerHTML = `<div class="secret-intro"><p>You were the judge a minute ago. Here are the robot judge’s examples.</p><h3>What do you think my secret is?</h3><div class="judge-examples">${cards.map((card) => `<figure class="${card.tone}">${miniGrid(card.input, 'bright')}<figcaption><b>Judge: ${card.thumb}</b> if you say YES to this one</figcaption></figure>`).join('')}</div></div><div class="secret-back"><i class="secret-lock" aria-hidden="true"></i><strong>My secret is face-down.</strong><span>The machine only gets these thumbs.</span><button class="lesson-secondary" id="secret-reveal">Reveal my secret</button></div>`;
+    $<HTMLButtonElement>('secret-reveal').onclick = () => { secretRevealed = true; drawSecret(); };
   }
 
   function autoKnobGrid(weights: number[], step: JudgedRewardStep | null, flash: boolean) {
@@ -227,15 +252,16 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
   function drawAutoStage() {
     const step = autoStep;
     if (!step) {
-      $('reward-auto-stage').innerHTML = `<div class="auto-empty"><strong>Ready for the first pattern.</strong><p>Press Play. I’ll stop after about 40 guesses, or you can stop me sooner.</p></div>`;
+      $('reward-auto-stage').innerHTML = `<div class="auto-empty"><strong>Ready for the first pattern.</strong><p>Tap Next step to present it yourself, or Play to let the steps advance.</p></div>`;
       return;
     }
     const showGuess = autoPhase === 'guess' || autoPhase === 'judge' || autoPhase === 'update';
     const showJudge = autoPhase === 'judge' || autoPhase === 'update';
     const showUpdate = autoPhase === 'update';
     const shape = shapeById(activeShape);
-    const at = (1 - step.roll) * 100;
-    const judgeWords = `${step.right ? 'Right' : 'Wrong'}, ${step.truth ? `it was ${withArticle(shape.name)}` : 'that’s junk'}.`;
+    const hiddenTruth = step.truth ? 'it matches my secret' : 'it does not match my secret';
+    const revealedTruth = step.truth ? `it was ${withArticle(shape.name)}` : 'that’s junk';
+    const judgeWords = `${step.right ? 'Right' : 'Wrong'}, ${secretRevealed ? revealedTruth : hiddenTruth}.`;
     const weights = showUpdate ? policy.weights : step.update.before.weights;
     const movedDelta = step.update.deltas.find((d) => d !== 0);
     const amount = step.nudge < 0.001 ? 'less than 0.001' : step.nudge.toFixed(3);
@@ -245,7 +271,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     $('reward-auto-stage').dataset.phase = autoPhase;
     $('reward-auto-stage').innerHTML = `
       <div class="auto-step pattern-step"><span class="auto-step-num">1</span><h3>Look</h3>${miniGrid(step.input, 'bright', 'big')}<p>A new pattern appears.</p></div>
-      <div class="auto-step guess-step ${showGuess ? 'is-shown' : ''}"><span class="auto-step-num">2</span><h3>Roll</h3><div class="auto-sure"><div class="sure-bar"><span class="no-part" style="width:${((1 - step.confidence) * 100).toFixed(1)}%"></span><span class="yes-part"></span><i class="dice" style="left:${at.toFixed(1)}%"><b>🎲</b></i></div><strong>It says ${step.guess ? 'YES' : 'NO'}, ${pct(step.certainty)} sure.</strong></div></div>
+      <div class="auto-step guess-step ${showGuess ? 'is-shown' : ''}"><span class="auto-step-num">2</span><h3>Chance, roll, decision</h3>${decisionVisual(step.confidence, step.roll, step.guess)}</div>
       <div class="auto-step judge-step ${showJudge ? 'is-shown' : ''} ${step.right ? 'right' : 'wrong'}"><span class="auto-step-num">3</span><h3>Judge</h3><b class="judge-thumb">${step.right ? '👍' : '👎'}</b><strong>${judgeWords}</strong></div>
       <div class="auto-step update-step ${showUpdate ? 'is-shown' : ''}"><span class="auto-step-num">4</span><h3>Nudge</h3>${autoKnobGrid(weights, step, showUpdate)}<strong class="nudge-size">${moveLabel}</strong><p>${nudgeCaption(step)}</p></div>`;
   }
@@ -278,13 +304,26 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
 
   function drawAutoControls() {
     const running = !!run;
-    $<HTMLButtonElement>('auto-play').textContent = 'Play it slowly';
-    $<HTMLButtonElement>('auto-play').disabled = running;
-    $<HTMLButtonElement>('reward-auto-pause').textContent = run?.paused ? 'Resume' : 'Pause';
-    $<HTMLButtonElement>('reward-auto-pause').disabled = !running;
-    $<HTMLButtonElement>('reward-auto-stop').disabled = !running;
-    $<HTMLButtonElement>('auto-skip').textContent = run?.kind === 'skip' && run.paused ? 'Resume to 3,000' : 'Skip to 3,000';
-    $<HTMLButtonElement>('auto-skip').disabled = !!run && run.kind === 'skip' && !run.paused;
+    const stepping = !running && !secretRevealed && !!autoStep && autoPhase !== 'idle';
+    const controls = host.querySelector<HTMLElement>('.reward-auto-dock .auto-controls')!;
+    controls.classList.toggle('is-running', running);
+    controls.classList.toggle('is-stepping', stepping);
+    const next = $<HTMLButtonElement>('auto-next');
+    const play = $<HTMLButtonElement>('auto-play');
+    const pause = $<HTMLButtonElement>('reward-auto-pause');
+    const stop = $<HTMLButtonElement>('reward-auto-stop');
+    const skip = $<HTMLButtonElement>('auto-skip');
+    next.hidden = running;
+    play.hidden = running;
+    skip.hidden = running || stepping;
+    host.querySelector<HTMLDetailsElement>('.reward-options')!.hidden = running || stepping;
+    pause.hidden = !running;
+    stop.hidden = !running;
+    next.disabled = running;
+    play.disabled = running;
+    pause.textContent = run?.paused ? 'Resume' : 'Pause';
+    pause.disabled = !running;
+    stop.disabled = !running;
     host.querySelectorAll<HTMLButtonElement>('[data-reward-speed]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.rewardSpeed === speed)));
     $('auto-status').textContent = autoMessage;
   }
@@ -296,12 +335,23 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     const maxT = run?.kind === 'skip' ? run.target : Math.max(50, ...(pts.map((p) => p.t)));
     const x = (t: number) => L + (t / maxT) * (W - L - R);
     const y = (v: number) => T + (1 - (v - 0.4) / 0.6) * (H - T - B);
-    const line = (get: (p: RacePoint) => number) => pts.map((p) => `${x(p.t).toFixed(1)},${y(Math.max(0.4, get(p))).toFixed(1)}`).join(' ');
+    const line = (values: number[]) => values.map((v, i) => `${x(pts[i].t).toFixed(1)},${y(Math.max(0.4, v)).toFixed(1)}`).join(' ');
+    const series = [
+      ...BLAME_SEEDS.map((_, i) => ({ key: `blame-${i}`, name: `faded run ${i + 1}`, cls: 'blame', values: movingAverage(pts.map((p) => p.blame[i]), 5) })),
+      { key: 'told', name: 'blue', cls: 'told', values: movingAverage(pts.map((p) => p.told), 5) },
+      { key: 'reward', name: 'green', cls: 'reward', values: movingAverage(pts.map((p) => p.reward), 5) },
+    ];
+    const finished = !!race && race.trials >= 3000 && !run;
+    const winner = finished ? series.reduce((best, item) => (item.values.at(-1) ?? 0) > (best.values.at(-1) ?? 0) ? item : best) : null;
+    const winnerPoint = winner && pts.length ? `<circle class="winner-dot ${winner.cls}" cx="${x(pts.at(-1)!.t)}" cy="${y(Math.max(0.4, winner.values.at(-1)!))}" r="5"/>` : '';
     svg.innerHTML = `${[0.5, 0.75, 1].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 7}" y="${y(v) + 3}" text-anchor="end">${v * 100}%</text>`).join('')}
       <text class="axis-label" transform="translate(13 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">how often it’s right</text>
       <text class="axis-label" x="${(L + W - R) / 2}" y="${H - 7}" text-anchor="middle">guesses</text>
       <text x="${L}" y="${H - 25}">0</text><text x="${W - R}" y="${H - 25}" text-anchor="end">${maxT.toLocaleString('en-US')}</text>
-      ${pts.length > 1 ? `${BLAME_SEEDS.map((_, i) => `<polyline class="blame" points="${line((p) => p.blame[i])}"/>`).join('')}<polyline class="told" points="${line((p) => p.told)}"/><polyline class="reward" points="${line((p) => p.reward)}"/>` : `<text x="${(L + W) / 2}" y="${H / 2}" text-anchor="middle" class="empty">Play slowly or skip ahead</text>`}`;
+      ${pts.length > 1 ? `${series.map((item) => `<polyline class="${item.cls}${winner?.key === item.key ? ' winner' : ''}" points="${line(item.values)}"/>`).join('')}${winnerPoint}` : `<text x="${(L + W) / 2}" y="${H / 2}" text-anchor="middle" class="empty">Play or skip ahead</text>`}`;
+    const winnerNote = $<HTMLElement>('race-winner');
+    winnerNote.hidden = !winner;
+    winnerNote.textContent = winner ? `Highest at the finish: ${winner.name}, ${pct(winner.values.at(-1) ?? 0)} right.` : '';
   }
 
   function drawBlameDemo() {
@@ -337,13 +387,14 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     autoPhase = 'idle';
     autoRecent = [];
     autoFlashes.clear();
+    secretRevealed = false;
   }
 
   function ensureShape() {
     const shapeId = getShape();
     if (shapeId !== activeShape) {
       resetState(shapeId);
-      autoMessage = `The secret changed to “is it ${withArticle(shapeById(shapeId).name)}?”. I wiped the old knobs so the new game starts fair.`;
+      autoMessage = 'The secret changed with tab 1. I hid it again and wiped the old knobs so the new game starts fair.';
       $('reward-caption').textContent = 'New secret, fresh memory. Back to coin flips.';
     }
   }
@@ -467,6 +518,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     cancelHandle(run);
     if (race.points.at(-1)?.t !== race.trials) scorePoint(race);
     run = null;
+    secretRevealed = true;
     autoMessage = message;
     newPattern();
     draw();
@@ -497,7 +549,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     }
     if (autoPhase === 'guess') {
       autoPhase = 'judge';
-      autoMessage = `The hidden judge checks “is it ${withArticle(shapeById(activeShape).name)}?” and gives one thumb.`;
+      autoMessage = 'The robot judge checks its face-down secret and gives one thumb.';
       drawAuto();
       scheduleSlow(timing.judge);
       return;
@@ -507,6 +559,31 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     autoMessage = nudgeCaption(autoStep!);
     drawAuto();
     scheduleSlow(timing.update);
+  }
+
+  function nextManual() {
+    if (run) stopRun(false);
+    prepareRace();
+    if (!race) return;
+    const timingStep = race.trials + 1;
+    if (autoPhase === 'idle' || autoPhase === 'update') {
+      const x = stream();
+      autoStep = recordJudgedStep(policy, x, isShape(x, shapeById(activeShape)), rng);
+      autoPhase = 'pattern';
+      autoMessage = `Guess ${timingStep}: first it only sees the lights.`;
+    } else if (autoPhase === 'pattern') {
+      autoPhase = 'guess';
+      autoMessage = 'Now read the chance, the dice roll, and the decision as three separate things.';
+    } else if (autoPhase === 'guess') {
+      autoPhase = 'judge';
+      autoMessage = 'Now the robot judge checks its face-down secret.';
+    } else {
+      advanceAutoStep(autoStep!, 10);
+      autoPhase = 'update';
+      autoMessage = nudgeCaption(autoStep!);
+    }
+    drawAuto();
+    if (innerWidth <= 600) requestAnimationFrame(() => $('reward-auto-stage').scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' }));
   }
 
   function startSlow() {
@@ -519,11 +596,10 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     }
     stopRun(false);
     prepareRace();
-    speed = 'slow';
     run = { kind: 'slow', target: race!.trials + 40, paused: false, handle: 0, usesAnimationFrame: false };
-    autoPhase = 'idle';
-    autoMessage = 'Fresh pattern coming up. Watch left to right.';
+    autoMessage = autoPhase === 'idle' || autoPhase === 'update' ? 'Fresh pattern coming up. Watch left to right.' : 'Play is carrying on from the step on screen.';
     drawAuto();
+    if (innerWidth <= 600) requestAnimationFrame(() => $('reward-auto-stage').scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' }));
     tickSlow();
   }
 
@@ -556,6 +632,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     run = { kind: 'skip', target: 3000, paused: false, handle: 0, usesAnimationFrame: true };
     autoMessage = 'Fast-forwarding in small chunks. Watch the chart draw and the knob picture change.';
     drawAuto();
+    if (innerWidth <= 600) requestAnimationFrame(() => host.querySelector<HTMLElement>('.reward-race-panel')!.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' }));
     run.handle = requestAnimationFrame(skipFrame);
   }
 
@@ -586,10 +663,11 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
   $('reward-next').onclick = () => { stopRun(); newPattern(); draw(); };
   $('thumb-up').onclick = () => give(1);
   $('thumb-down').onclick = () => give(-1);
+  $('auto-next').onclick = nextManual;
   $('auto-play').onclick = startSlow;
   $('reward-auto-pause').onclick = () => run?.paused ? resumeRun() : pauseRun();
   $('reward-auto-stop').onclick = () => { stopRun(); drawAuto(); };
-  $('auto-skip').onclick = () => run?.paused && run.kind === 'skip' ? resumeRun() : startSkip();
+  $('auto-skip').onclick = startSkip;
   host.querySelectorAll<HTMLButtonElement>('[data-reward-speed]').forEach((button) => (button.onclick = () => {
     speed = button.dataset.rewardSpeed as Speed;
     drawAutoControls();
