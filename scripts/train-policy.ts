@@ -1,6 +1,10 @@
 /**
- * Trains the movement network with OpenAI-style evolution strategies on the
- * real engine (real mushroom bodies learning live inside every episode).
+ * Trains the movement network with Augmented Random Search (Mania et al.
+ * 2018) on the real engine (real mushroom bodies learning live inside every
+ * episode). Only the direct input→output weights and output biases are
+ * searched (68 numbers); the hidden layer stays at zero, so the shipped
+ * network is effectively linear. Plain ES over all 404 weights was tried
+ * first and did not beat an all-zero network: the reward is too sparse.
  * Reward is only: bites eaten minus energy spent. No behaviour is scripted
  * or shaped: nothing rewards flying, landing, turning or following.
  *
@@ -10,13 +14,15 @@
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { runEpisode } from './episode';
-import { PARAM_COUNT } from '../src/simulation/policy';
+import { PARAM_COUNT, OBS_SIZE, HIDDEN, ACT_SIZE } from '../src/simulation/policy';
 
 const OUT = new URL('../src/simulation/policy.json', import.meta.url);
-const POP_PAIRS = 24; // 48 candidates, antithetic
-const SIGMA = 0.1;
-let LR = 0.015;
-const EPISODES = 4;
+const POP_PAIRS = 32; // 32 directions, each tried + and −
+const TOP = 16; // ARS: learn only from the best directions
+const FIRST = OBS_SIZE * HIDDEN + HIDDEN + HIDDEN * ACT_SIZE; // skip weights + output biases live from here to the end
+const SIGMA = 0.08;
+let LR = 0.02;
+const EPISODES = 6;
 const VALIDATION_SEEDS = Array.from({ length: 12 }, (_, i) => 900_000 + i);
 
 type Job = { id: number; params: number[]; seeds: number[] };
@@ -53,7 +59,8 @@ if (!isMainThread) {
   const rand = () => { rngState = (rngState * 1664525 + 1013904223) >>> 0; return rngState / 4294967296; };
   const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(2 * Math.PI * rand());
 
-  const theta = Float64Array.from({ length: PARAM_COUNT }, () => gauss() * 0.1);
+  // Start from all-zero weights: a body that walks straight and decides nothing yet.
+  const theta = new Float64Array(PARAM_COUNT);
   const m = new Float64Array(PARAM_COUNT), v = new Float64Array(PARAM_COUNT);
   let best = -Infinity;
   let bestTheta = Float64Array.from(theta);
@@ -67,28 +74,20 @@ if (!isMainThread) {
   for (let gen = 1; gen <= generations; gen++) {
     const t0 = Date.now();
     const seeds = Array.from({ length: EPISODES }, () => Math.floor(rand() * 800_000));
-    const noise = Array.from({ length: POP_PAIRS }, () => Float64Array.from({ length: PARAM_COUNT }, gauss));
+    const noise = Array.from({ length: POP_PAIRS }, () => { const e = new Float64Array(PARAM_COUNT); for (let k = FIRST; k < PARAM_COUNT; k++) e[k] = gauss(); return e; });
     const jobs: Job[] = [];
     noise.forEach((eps, k) => {
       jobs.push({ id: 2 * k, params: Array.from(theta, (t, i) => t + SIGMA * eps[i]), seeds });
       jobs.push({ id: 2 * k + 1, params: Array.from(theta, (t, i) => t - SIGMA * eps[i]), seeds });
     });
     const scores = await evaluateAll(jobs);
-    // Centered-rank fitness shaping.
-    const order = scores.map((s, i) => [s, i] as const).sort((a, b) => a[0] - b[0]);
-    const shaped = new Array(scores.length);
-    order.forEach(([, i], rank) => { shaped[i] = rank / (scores.length - 1) - 0.5; });
-    const grad = new Float64Array(PARAM_COUNT);
-    noise.forEach((eps, k) => {
-      const w = shaped[2 * k] - shaped[2 * k + 1];
-      for (let i = 0; i < PARAM_COUNT; i++) grad[i] += w * eps[i];
-    });
-    for (let i = 0; i < PARAM_COUNT; i++) {
-      const g = grad[i] / (2 * POP_PAIRS * SIGMA) - 0.005 * theta[i]; // ascent + a little weight decay
-      m[i] = 0.9 * m[i] + 0.1 * g;
-      v[i] = 0.999 * v[i] + 0.001 * g * g;
-      theta[i] += LR * (m[i] / (1 - 0.9 ** gen)) / (Math.sqrt(v[i] / (1 - 0.999 ** gen)) + 1e-8);
-    }
+    // ARS: keep the TOP directions by max(r+, r−), scale the step by those rewards' spread.
+    const dirs = noise.map((eps, k) => ({ eps, plus: scores[2 * k], minus: scores[2 * k + 1] }))
+      .sort((a, b) => Math.max(b.plus, b.minus) - Math.max(a.plus, a.minus)).slice(0, TOP);
+    const used = dirs.flatMap((d) => [d.plus, d.minus]);
+    const mu = used.reduce((a, b) => a + b, 0) / used.length;
+    const sd = Math.sqrt(used.reduce((a, b) => a + (b - mu) ** 2, 0) / used.length) || 1;
+    for (const d of dirs) for (let i = FIRST; i < PARAM_COUNT; i++) theta[i] += (LR / (TOP * sd)) * (d.plus - d.minus) * d.eps[i];
     const mean = scores.reduce((a, b) => a + b, 0) / scores.length;
     // Collapse guard: if every candidate scores the same, the outputs have saturated
     // (usually "stand still"). Go back to the best validated network with a smaller step.

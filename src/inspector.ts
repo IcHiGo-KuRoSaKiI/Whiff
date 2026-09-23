@@ -36,20 +36,20 @@ export class BrainInspector {
     });
     if(!circuit){c.fillStyle=colors.ink;c.fillText('Loading the wiring…',120,110);return;}
     // 53 receptor types (glomeruli).
-    const gH=184/circuit.glom.length;
+    const gH=118/circuit.glom.length;
     for(let g=0;g<circuit.glom.length;g++){
       const name=circuit.glomeruli[g],v=Math.min(1,circuit.glom[g]);
       const col=ODOR_A_GLOMERULI.includes(name)?colors.a:ODOR_B_GLOMERULI.includes(name)?colors.b:name==='DA1'?colors.cva:'#8d9a84';
       c.fillStyle='#e6eadf';c.fillRect(46,20+g*gH,38,Math.max(1,gH-1));
       c.fillStyle=col;c.globalAlpha=.25+.75*v;c.fillRect(46,20+g*gH,38*v,Math.max(1,gH-1));c.globalAlpha=1;
     }
-    this.zones.push({x:44,y:18,w:42,h:188,text:()=>{const on=circuit.glomeruli.filter((_,g)=>circuit.glom[g]>.02);return `Receptor types firing: ${on.length?on.join(', '):'none'}. A and B are made-up smells on real channels; cVA uses its real one, DA1.`;}});
+    this.zones.push({x:44,y:18,w:42,h:122,text:()=>{const on=circuit.glomeruli.filter((_,g)=>circuit.glom[g]>.02);return `Receptor types firing: ${on.length?on.join(', '):'none'}. A and B are made-up smells on real channels; cVA uses its real one, DA1.`;}});
     // 139 projection neurons, 7 across.
     for(let i=0;i<circuit.pn.length;i++){
-      const x=92+(i%7)*6,y=20+Math.floor(i/7)*9.2,v=Math.min(1,circuit.pn[i]);
-      c.fillStyle=v>.01?colors.green:'#d7ddcf';c.globalAlpha=v>.01?.35+.65*v:1;c.fillRect(x,y,4.4,6.6);c.globalAlpha=1;
+      const x=92+(i%7)*6,y=20+Math.floor(i/7)*5.9,v=Math.min(1,circuit.pn[i]);
+      c.fillStyle=v>.01?colors.green:'#d7ddcf';c.globalAlpha=v>.01?.35+.65*v:1;c.fillRect(x,y,4.6,4.6);c.globalAlpha=1;
     }
-    this.zones.push({x:90,y:18,w:44,h:188,text:()=>`${Array.from(circuit.pn).filter(v=>v>.01).length} of 139 projection neurons active. They carry each receptor type up to the mushroom body.`});
+    this.zones.push({x:90,y:18,w:44,h:122,text:()=>`${Array.from(circuit.pn).filter(v=>v>.01).length} of 139 projection neurons active. They carry each receptor type up to the mushroom body.`});
     // 2,597 Kenyon cells, 52 across.
     let active=0;
     c.fillStyle='#e1e6d8';c.fillRect(146,20,104,102);

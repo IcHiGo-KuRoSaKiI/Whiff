@@ -1,6 +1,6 @@
 /**
  * The movement network: a small artificial neural network (16 → 16 → 4,
- * tanh) that turns what one fly senses into what its body does. It is NOT
+ * tanh, plus direct input→output connections) that turns what one fly senses into what its body does. It is NOT
  * fly wiring. It was trained offline by evolution strategies on this same
  * engine (scripts/train-policy.ts), rewarded only for food eaten minus
  * energy spent. Nothing told it when to fly, land, follow or avoid.
@@ -12,7 +12,8 @@
 export const OBS_SIZE = 16;
 export const HIDDEN = 16;
 export const ACT_SIZE = 4;
-export const PARAM_COUNT = OBS_SIZE * HIDDEN + HIDDEN + HIDDEN * ACT_SIZE + ACT_SIZE;
+// Layout: W1 [HIDDEN×OBS], b1 [HIDDEN], W2 [ACT×HIDDEN], skip [ACT×OBS], b2 [ACT].
+export const PARAM_COUNT = OBS_SIZE * HIDDEN + HIDDEN + HIDDEN * ACT_SIZE + ACT_SIZE * OBS_SIZE + ACT_SIZE;
 
 /** Names of each observation slot, for the inspector and for tests. */
 export const OBS_NAMES = [
@@ -43,9 +44,11 @@ export class MovementPolicy {
       this.hidden[h] = Math.tanh(s);
     }
     o = OBS_SIZE * HIDDEN + HIDDEN;
+    const skip = o + HIDDEN * ACT_SIZE, bias = skip + ACT_SIZE * OBS_SIZE;
     for (let a = 0; a < ACT_SIZE; a++) {
-      let s = p[o + HIDDEN * ACT_SIZE + a];
+      let s = p[bias + a];
       for (let h = 0; h < HIDDEN; h++) s += p[o + a * HIDDEN + h] * this.hidden[h];
+      for (let i = 0; i < OBS_SIZE; i++) s += p[skip + a * OBS_SIZE + i] * obs[i];
       out[a] = Math.tanh(s);
     }
     out[1] = (out[1] + 1) / 2;

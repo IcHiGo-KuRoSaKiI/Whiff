@@ -93,7 +93,7 @@ export class FlyWorld {
     this.itemLabels = document.createElement('div'); this.itemLabels.className = 'item-labels'; host.append(this.itemLabels);
     this.flyLabels = document.createElement('div'); this.flyLabels.className = 'fly-labels'; host.append(this.flyLabels);
     this.scene.background = new THREE.Color('#d9e1cf'); this.scene.fog = new THREE.Fog('#d9e1cf', 62, 125);
-    this.camera.position.set(30, 32, 36);
+    this.camera.position.set(...(phone ? [22, 27, 29] : [30, 32, 36]) as [number, number, number]);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(0, 1, 0); this.controls.enableDamping = true; this.controls.dampingFactor = .08;
     this.controls.maxPolarAngle = Math.PI / 2.05; this.controls.minDistance = 3; this.controls.maxDistance = 85;
@@ -344,7 +344,7 @@ export class FlyWorld {
     rig.ring.visible = selected; rig.ring.position.set(f.x, .075, f.z);
     const p = this.project(f.x, f.y + 1.15, f.z);
     rig.label.style.left = `${p.left}px`; rig.label.style.top = `${p.top}px`; rig.label.hidden = !p.visible;
-    rig.label.classList.toggle('selected', selected); rig.label.setAttribute('aria-pressed', String(selected));
+    rig.label.classList.toggle('selected', selected); rig.label.classList.toggle('compact', phone && !selected); rig.label.setAttribute('aria-pressed', String(selected));
     rig.label.setAttribute('aria-label', `${f.name}${selected ? ', selected' : ''}. ${f.airborne ? 'Flying' : 'Walking'}, ${f.meals} bites.`);
     void realTime;
   }
@@ -353,7 +353,7 @@ export class FlyWorld {
   setPlumes(enabled: boolean) { this.showPlumes = enabled; this.plumes.forEach(p => p.visible = enabled); this.itemViews.forEach(v => { if (v.plume) v.plume.visible = enabled; }); }
   setTrace(enabled: boolean) { this.trace = enabled; }
   follow() { this.following = true; }
-  overview() { this.following = false; this.camera.position.set(30, 32, 36); this.controls.target.set(0, 1, 0); }
+  overview() { this.following = false; this.camera.position.set(...(phone ? [22, 27, 29] : [30, 32, 36]) as [number, number, number]); this.controls.target.set(0, 1, 0); }
   topView() { this.following = false; this.camera.position.set(.01, 52, .01); this.controls.target.set(0, 0, 0); }
   clearTrail() { this.trailPoints = []; this.trail.geometry.dispose(); this.trail.geometry = new THREE.BufferGeometry(); }
   placeSource(id: Odor | null) { this.placement = id; this.controls.enabled = id === null; this.renderer.domElement.style.cursor = id ? 'crosshair' : 'grab'; }

@@ -14,3 +14,4 @@
 #condition b{font-weight:500}
 @media(max-width:900px){.social-section{grid-template-columns:1fr;gap:20px}#social-graph{max-width:360px;margin:0 auto}}
 @media(max-width:600px){.fly-roster{padding:8px 10px;gap:6px}.fly-chip{min-height:44px;padding:6px 8px;font-size:11px}.fly-chip small{display:none}.roster-actions{width:100%}.roster-actions button{min-height:44px;flex:1}.fly-label{font-size:9px;padding:3px 6px 3px 4px}.social-intro h2{font-size:28px}}
+.fly-label.compact{font-size:0;gap:0;padding:4px;min-width:0}.fly-label.compact::before{width:9px;height:9px}
