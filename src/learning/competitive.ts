@@ -52,9 +52,20 @@ export const HIDDEN_SHAPES: Shape[] = ['t', 'square', 'line'].map((id) => SHAPES
 
 /** Unlabelled stream: a random hidden shape with 1–2 random lights flipped. */
 export function unlabelledStream(seed: number, shapes: Shape[] = HIDDEN_SHAPES): () => number[] {
+  const next = revealedStream(seed, shapes);
+  return () => next().pattern;
+}
+
+/**
+ * The same stream, same seed, same patterns, but also saying which hidden
+ * shape each one came from. Only the page's "psst" reveal and the tests
+ * read `hidden`; the neurons are only ever handed `pattern`.
+ */
+export function revealedStream(seed: number, shapes: Shape[] = HIDDEN_SHAPES): () => { pattern: number[]; hidden: number } {
   const rng = makeRng(seed);
   return () => {
-    const p = [...shapes[Math.floor(rng() * shapes.length)].pixels];
+    const hidden = Math.floor(rng() * shapes.length);
+    const p = [...shapes[hidden].pixels];
     const flips = rng() < 0.5 ? 1 : 2;
     const a = Math.floor(rng() * SIZE);
     p[a] = 1 - p[a];
@@ -62,6 +73,35 @@ export function unlabelledStream(seed: number, shapes: Shape[] = HIDDEN_SHAPES):
       const b = (a + 1 + Math.floor(rng() * (SIZE - 1))) % SIZE;
       p[b] = 1 - p[b];
     }
-    return p;
+    return { pattern: p, hidden };
+  };
+}
+
+/** How the neurons carved up the stream, measured against the hidden shapes. */
+export interface Carving {
+  /** wins[k][h]: patterns from hidden shape h that neuron k won. */
+  wins: number[][];
+  /** Neurons that never won anything: still grey mush. */
+  dead: number[];
+  /** Neurons that are the top winner of more than one hidden shape. */
+  merged: number[];
+  /** Hidden shapes split so no single neuron wins even 80% of them. */
+  split: number[];
+  /** Share of patterns won by their hidden shape's top neuron. */
+  agreement: number;
+}
+
+export function carving(owners: number[], hidden: number[], neurons: number, shapes = HIDDEN_SHAPES.length): Carving {
+  const wins = Array.from({ length: neurons }, () => new Array(shapes).fill(0));
+  owners.forEach((k, i) => wins[k][hidden[i]]++);
+  const top = Array.from({ length: shapes }, (_, h) => wins.reduce((best, row, k) => (row[h] > wins[best][h] ? k : best), 0));
+  const totals = Array.from({ length: shapes }, (_, h) => wins.reduce((s, row) => s + row[h], 0));
+  const agreeing = top.reduce((s, k, h) => s + wins[k][h], 0);
+  return {
+    wins,
+    dead: wins.map((row, k) => (row.every((v) => v === 0) ? k : -1)).filter((k) => k >= 0),
+    merged: Array.from({ length: neurons }, (_, k) => k).filter((k) => top.filter((t, h) => t === k && totals[h] > 0).length > 1),
+    split: top.map((k, h) => (totals[h] > 0 && wins[k][h] / totals[h] < 0.8 ? h : -1)).filter((h) => h >= 0),
+    agreement: owners.length ? agreeing / owners.length : 0,
   };
 }

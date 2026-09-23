@@ -6,8 +6,9 @@ import {
   linearDecisions, allPatterns, toMask, L_SPOTS, J_SPOTS, T_SPOTS, PROOF, isAnyL, slideSet, anyLTruthAll, scoreDecisions,
 } from '../src/learning/shapes.js';
 import { trainStack, stackDecisions, stackVotes } from '../src/learning/stack.js';
-import { createPrototypes, compete, learnCompetitive, unlabelledStream, HIDDEN_SHAPES } from '../src/learning/competitive.js';
-import { createPolicy, confidence, sampleGuess, learnFromReward } from '../src/learning/reinforce.js';
+import { createPrototypes, compete, learnCompetitive, unlabelledStream, revealedStream, carving, HIDDEN_SHAPES } from '../src/learning/competitive.js';
+import { fitProjection, project } from '../src/learning/projection.js';
+import { createPolicy, confidence, sampleGuess, rollGuess, learnFromReward, learnFromBatch, type Policy } from '../src/learning/reinforce.js';
 
 // ---------- shapes / supervised detection ----------
 
@@ -209,4 +210,101 @@ test('reinforce: auto-rewarded and told-the-answer training both reach 90% balan
 test('trainEpoch counts mistakes before each fix (sanity for the mistakes chart)', () => {
   const r = trainEpoch(createPerceptron(), detectionSet(SHAPES[0]));
   assert.ok(r.mistakes > 0 && r.mistakes <= detectionSet(SHAPES[0]).length);
+});
+
+// ---------- tab 2 visuals: the map and the carving ----------
+
+test('map: PCA fit is deterministic and puts the three hidden shapes far apart, grey mush near the middle', () => {
+  const sample = () => { const next = unlabelledStream(4242); return Array.from({ length: 400 }, () => next()); };
+  const a = fitProjection(sample()), b = fitProjection(sample());
+  assert.deepEqual(a, b);
+  const pts = HIDDEN_SHAPES.map((h) => project(a, h.pixels));
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+    assert.ok(Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]) > 1.5, `shapes ${i} and ${j} overlap on the map`);
+  }
+  const grey = project(a, new Array(SIZE).fill(0.5));
+  assert.ok(Math.hypot(grey[0], grey[1]) < 0.4, 'grey starting point should sit near the centre');
+});
+
+test('revealed stream yields exactly the unlabelled stream patterns, plus the hidden shape index', () => {
+  const plain = unlabelledStream(93), revealed = revealedStream(93);
+  for (let i = 0; i < 200; i++) {
+    const r = revealed();
+    assert.deepEqual(r.pattern, plain());
+    assert.ok(r.hidden >= 0 && r.hidden < HIDDEN_SHAPES.length);
+    assert.ok(hamming(r.pattern, HIDDEN_SHAPES[r.hidden].pixels) <= 2);
+  }
+});
+
+function carve(neurons: number, seed: number, steps = 150) {
+  let p = createPrototypes(seed, neurons);
+  const next = revealedStream(seed * 31);
+  const owners: number[] = [], hidden: number[] = [];
+  for (let i = 0; i < steps; i++) {
+    const x = next();
+    const r = learnCompetitive(p, x.pattern);
+    p = r.after;
+    owners.push(r.winner);
+    hidden.push(x.hidden);
+  }
+  return carving(owners, hidden, neurons);
+}
+
+test('carving: the page default (3 neurons, start 3) finds all three groups cleanly', () => {
+  const c = carve(3, 3);
+  assert.deepEqual([c.dead, c.merged, c.split], [[], [], []]);
+  assert.equal(c.agreement, 1);
+});
+
+test('carving: it can get stuck. 2 neurons always merge; 5 always leave dead neurons; other 3-neuron starts go wrong', () => {
+  for (const seed of [3, 4, 5, 6, 7]) {
+    assert.equal(carve(2, seed).merged.length, 1, `2 neurons, start ${seed}`);
+    assert.ok(carve(5, seed).dead.length >= 2, `5 neurons, start ${seed}`);
+  }
+  const troubled = [4, 5, 6, 7].filter((seed) => { const c = carve(3, seed); return c.dead.length + c.merged.length + c.split.length > 0; });
+  assert.ok(troubled.length >= 3, `expected most other starts to have a problem, got ${troubled}`);
+});
+
+// ---------- tab 3 visuals: the dice and credit assignment ----------
+
+test('rollGuess uses the same single draw as sampleGuess, and the roll decides the guess', () => {
+  const policy: Policy = { weights: Array.from({ length: SIZE }, (_, i) => (i % 3) - 1), bias: 0.2, rate: 0.5 };
+  const x = SHAPES[0].pixels;
+  const r1 = makeRng(5), r2 = makeRng(5);
+  for (let i = 0; i < 100; i++) {
+    const rolled = rollGuess(policy, x, r1);
+    assert.equal(rolled.guess, sampleGuess(policy, x, r2));
+    assert.equal(rolled.guess, rolled.roll < rolled.confidence ? 1 : 0);
+  }
+});
+
+function blameRun(shapeIdx: number, seed: number, batch: number, trials = 3000) {
+  const shape = SHAPES[shapeIdx];
+  let policy = createPolicy();
+  const rng = makeRng(seed), next = detectionStream(shape, seed);
+  for (let t = 0; t < trials; t += batch) {
+    if (batch === 1) {
+      const x = next(), g = sampleGuess(policy, x, rng);
+      policy = learnFromReward(policy, x, g, g === isShape(x, shape) ? 1 : -1).after;
+    } else {
+      const items = Array.from({ length: batch }, () => { const x = next(); return { input: x, guess: sampleGuess(policy, x, rng) }; });
+      policy = learnFromBatch(policy, items, items.every((e) => e.guess === isShape(e.input, shape)) ? 1 : -1);
+    }
+  }
+  return scoreLinear(policy.weights, policy.bias, shape, [], true).balanced;
+}
+
+test('learnFromBatch with a batch of one is exactly learnFromReward', () => {
+  const policy: Policy = { weights: Array.from({ length: SIZE }, (_, i) => Math.sin(i)), bias: -0.1, rate: 0.5 };
+  const x = SHAPES[3].pixels;
+  for (const [g, r] of [[1, 1], [0, 1], [1, -1], [0, -1]] as const) {
+    assert.deepEqual(learnFromBatch(policy, [{ input: x, guess: g }], r), learnFromReward(policy, x, g, r).after);
+  }
+});
+
+test('credit assignment: one thumb per guess always learns; one thumb per five guesses often gets stuck at ~50%', () => {
+  const runs = [0, 2, 3].flatMap((sh) => [17, 18, 19].map((seed) => ({ sh, seed })));
+  for (const { sh, seed } of runs) assert.ok(blameRun(sh, seed, 1) > 0.97, `per-guess ${SHAPES[sh].id}/${seed}`);
+  const stuck = runs.filter(({ sh, seed }) => blameRun(sh, seed, 5) < 0.55);
+  assert.ok(stuck.length >= 5, `expected most one-thumb-per-five runs stuck, got ${stuck.length}/9`);
 });

@@ -34,7 +34,14 @@ export function confidence(policy: Policy, input: number[]): number {
 
 /** Samples a guess: "yes" with probability `confidence`. Untrained → coin flip. */
 export function sampleGuess(policy: Policy, input: number[], rng: () => number): 0 | 1 {
-  return rng() < confidence(policy, input) ? 1 : 0;
+  return rollGuess(policy, input, rng).guess;
+}
+
+/** The same draw as `sampleGuess`, but also returning the dice roll so the page can show it. */
+export function rollGuess(policy: Policy, input: number[], rng: () => number): { guess: 0 | 1; roll: number; confidence: number } {
+  const c = confidence(policy, input);
+  const roll = rng();
+  return { guess: roll < c ? 1 : 0, roll, confidence: c };
 }
 
 /**
@@ -57,4 +64,24 @@ export function learnFromReward(policy: Policy, input: number[], guess: 0 | 1, r
     before: structuredClone(policy),
     after: { weights: policy.weights.map((w, i) => w + deltas[i]), bias: policy.bias + biasDelta, rate: policy.rate },
   };
+}
+
+/**
+ * One thumb for a whole batch of guesses: 👍 only if every guess in the
+ * batch was right, otherwise 👎, and that single thumb is applied to every
+ * guess in it. It's the "which move lost the game?" problem in miniature:
+ * the learner can't tell which guess earned the 👎.
+ */
+export function learnFromBatch(policy: Policy, batch: { input: number[]; guess: 0 | 1 }[], reward: number): Policy {
+  let next = policy;
+  for (const { input, guess } of batch) {
+    const p = confidence(policy, input);
+    const surprise = guess - p;
+    next = {
+      weights: next.weights.map((w, i) => w + policy.rate * reward * surprise * input[i]),
+      bias: next.bias + policy.rate * reward * surprise,
+      rate: policy.rate,
+    };
+  }
+  return next;
 }
