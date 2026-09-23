@@ -61,3 +61,5 @@ body.no-scroll{overflow:hidden}.toast{z-index:60}
 .social-legend li{display:flex;align-items:center;gap:8px}.social-legend li:last-child{font-size:10px;margin-top:2px}
 .social-legend i{flex:none;width:26px;height:0;border-top:2.5px solid #4f8a3c}
 .social-legend .lg-ateAfter{border-top-style:dotted}.social-legend .lg-fought{border-top-color:#c0553d}.social-legend .lg-bumped{border-top:2.5px dashed #c0553d}
+/* fixed-size arrowheads (set in markup) + a halo so fly names stay readable over arrows */
+#social-graph text{paint-order:stroke;stroke:#eef2e4;stroke-width:3.5px;stroke-linejoin:round;font-weight:600}
