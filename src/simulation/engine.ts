@@ -16,8 +16,9 @@
 import wiringJson from './mb-wiring.json';
 import policyJson from './policy.json';
 import { MushroomBody, type MbWiring } from './mushroom-body';
-import { MovementPolicy, OBS_SIZE, type Action } from './policy';
+import { MovementPolicy, OBS_SIZE, PARAM_COUNT, type Action } from './policy';
 import { applyWalls, stepBody, CEILING, FLY_SPEED, WALK_SPEED, WORLD_HALF, type Body } from './body';
+import { blockTerrain, groundAt, type TerrainBlock } from './terrain';
 import type {
   Behavior, BrainState, Evaluation, FlyView, LabEngine, LabOptions, LearningPoint, Odor,
   Relation, ScentMark, SensorInput, Snapshot, Source, WorldItem, WorldItemKind,
@@ -116,7 +117,10 @@ export type WhiffLab = LabEngine & {
   editItem(uid: string, change: { kind?: WorldItemKind; foodPortions?: number }): boolean;
 };
 export type BrainTier = { name: 'full' | 'lite' | 'minimal'; kcFraction: number; hz: number; maxFlies: number };
-const DEFAULT_POLICY = (policyJson as { params: number[] }).params;
+const SHIPPED_POLICY = (policyJson as { params: number[] }).params;
+// Never let a stale policy.json take the app down: a shape mismatch falls back to a
+// do-nothing network (tests/policy.test.ts fails loudly on the mismatch instead).
+const DEFAULT_POLICY = SHIPPED_POLICY.length === PARAM_COUNT ? SHIPPED_POLICY : new Array(PARAM_COUNT).fill(0);
 
 function itemOdorOf(kind: WorldItemKind): Odor | null {
   switch (kind) {
@@ -187,11 +191,13 @@ class Lab implements LabEngine {
   private relations = new Map<string, Relation>();
   private crowdCooldown = new Map<string, number>();
   private regrowClock = 0;
+  private terrain: TerrainBlock[] = [];
 
   constructor(seed: number, opts: LabOptions & { policy?: ArrayLike<number> } = {}) {
     this.rng = makeRng(seed >>> 0);
     this.policy = new MovementPolicy(opts.policy ?? DEFAULT_POLICY);
     this.regrow = !!opts.regrow;
+    this.terrain = (opts.terrain ?? []).filter((t) => [t.x, t.z, t.w, t.d, t.h].every(Number.isFinite) && t.w > 0 && t.d > 0 && t.h > 0).map((t) => ({ ...t }));
     if (opts.starterDishes === 'items') {
       // Starter dishes as ordinary objects: same smell, same food, but movable, editable and removable.
       for (const src of this.sources) this.items.push({ uid: `item-${this.nextItemUid++}`, kind: src.id === 'A' ? 'food-a' : 'food-b', x: src.x, z: src.z, foodPortions: INITIAL_FOOD_PORTIONS });
@@ -261,6 +267,8 @@ class Lab implements LabEngine {
     if (this.flies.some((f) => f.id === id)) this.selected = id;
   }
 
+  private ground(x: number, z: number): number { return this.terrain.length ? groundAt(this.terrain, x, z) : 0; }
+
   private get fly(): Fly {
     return this.flies.find((f) => f.id === this.selected) ?? this.flies[0];
   }
@@ -268,7 +276,7 @@ class Lab implements LabEngine {
   private sendHome(fly: Fly): void {
     const [hx, hz] = HOMES[fly.slot];
     Object.assign(fly.body, { x: hx, y: 0, z: hz, heading: 0, speed: 0, vy: 0, airborne: false, airtime: 0 });
-    const clear = (x: number, z: number) => this.items.every((it) => it.kind !== 'rock' || Math.hypot(it.x - x, it.z - z) >= ROCK_BLOCK_DISTANCE);
+    const clear = (x: number, z: number) => this.ground(x, z) === 0 && this.ground(x + 0.5, z) === 0 && this.ground(x - 0.5, z) === 0 && this.ground(x, z + 0.5) === 0 && this.ground(x, z - 0.5) === 0 && this.items.every((it) => it.kind !== 'rock' || Math.hypot(it.x - x, it.z - z) >= ROCK_BLOCK_DISTANCE);
     if (!clear(hx, hz)) {
       search: for (let r = 1; r <= 12; r++) for (let a = 0; a < 24; a++) {
         const x = hx + Math.sin(a * Math.PI / 12) * r, z = hz + Math.cos(a * Math.PI / 12) * r;
@@ -286,15 +294,15 @@ class Lab implements LabEngine {
   // Sensing (environment side)
   // -------------------------------------------------------------------------
   private odourAt(px: number, py: number, pz: number, odor: Odor): number {
-    const vertical = Math.exp(-(py * py) / (2 * PLUME_SIGMA_Y * PLUME_SIGMA_Y));
     let total = 0;
+    // Each smell is a dome sitting on its dish's own ground (a mesa top, or the floor).
     const dome = (sx: number, sz: number) => {
-      const dx = px - sx, dz = pz - sz;
-      return PLUME_PEAK * Math.exp(-(dx * dx + dz * dz) / (2 * PLUME_SIGMA * PLUME_SIGMA));
+      const dx = px - sx, dz = pz - sz, dy = py - this.ground(sx, sz);
+      return PLUME_PEAK * Math.exp(-(dx * dx + dz * dz) / (2 * PLUME_SIGMA * PLUME_SIGMA)) * Math.exp(-(dy * dy) / (2 * PLUME_SIGMA_Y * PLUME_SIGMA_Y));
     };
     for (const s of this.sources) if (s.id === odor) total += dome(s.x, s.z);
     for (const it of this.items) if (itemOdorOf(it.kind) === odor) total += dome(it.x, it.z);
-    return total * vertical;
+    return total;
   }
 
   private cvaAt(px: number, py: number, pz: number, self: Fly): number {
@@ -304,9 +312,9 @@ class Lab implements LabEngine {
       const dx = px - f.body.x, dy = py - f.body.y, dz = pz - f.body.z;
       total += CVA_FLY_PEAK * Math.exp(-(dx * dx + dy * dy + dz * dz) / (2 * CVA_FLY_SIGMA * CVA_FLY_SIGMA));
     }
-    const vertical = Math.exp(-(py * py) / (2 * PLUME_SIGMA_Y * PLUME_SIGMA_Y));
     for (const m of this.marks) {
-      const dx = px - m.x, dz = pz - m.z;
+      const dx = px - m.x, dz = pz - m.z, dy = py - this.ground(m.x, m.z);
+      const vertical = Math.exp(-(dy * dy) / (2 * PLUME_SIGMA_Y * PLUME_SIGMA_Y));
       total += m.strength * CVA_MARK_PEAK * vertical * Math.exp(-(dx * dx + dz * dz) / (2 * CVA_MARK_SIGMA * CVA_MARK_SIGMA));
     }
     return total;
@@ -377,13 +385,16 @@ class Lab implements LabEngine {
       o[sector] = Math.min(1, o[sector] + (1 - d / VISION_RANGE));
     }
     o[9] = fly.touch;
-    o[10] = b.y / CEILING;
+    const here = this.ground(b.x, b.z);
+    o[10] = (b.y - here) / CEILING;
     o[11] = clamp(b.vy / 2, -1, 1);
     o[12] = b.airborne ? 1 : 0;
     o[13] = fly.hunger;
     o[14] = b.speed / FLY_SPEED;
     const cva = (c[0] + c[1]) / 2;
     o[15] = cva / (cva + 0.25);
+    // New sense: is the ground in front higher (a wall or mesa edge) or lower (a drop)?
+    o[16] = clamp((this.ground(b.x + fwdX * 1.2, b.z + fwdZ * 1.2) - here) / 2, -1, 1);
     fly.prevValue = mean;
     return o;
   }
@@ -416,7 +427,7 @@ class Lab implements LabEngine {
   private checkContact(fly: Fly): boolean {
     if (fly.cooldownRemaining > 0 || fly.stopRemaining > 0 || fly.body.airborne) return false;
     const b = fly.body;
-    const near = (d: Dish) => Math.hypot(b.x - d.x, b.z - d.z) <= CONTACT_RADIUS;
+    const near = (d: Dish) => Math.hypot(b.x - d.x, b.z - d.z) <= CONTACT_RADIUS && Math.abs(b.y - this.ground(d.x, d.z)) < 0.3;
     for (const s of this.sources) {
       if (Number.isFinite(s.x) && near(s) && !this.occupied(s, fly)) return this.contact(fly, s.id, s);
     }
@@ -485,11 +496,13 @@ class Lab implements LabEngine {
   // -------------------------------------------------------------------------
   private applyRockCollisions(fly: Fly): void {
     const b = fly.body;
-    if (b.y >= ROCK_TOP || !Number.isFinite(b.x) || !Number.isFinite(b.z)) return;
+    if (!Number.isFinite(b.x) || !Number.isFinite(b.z)) return;
     for (let pass = 0; pass < 4; pass++) {
       let corrected = false;
       for (const it of this.items) {
         if (it.kind !== 'rock') continue;
+        const rockGround = this.ground(it.x, it.z);
+        if (b.y >= rockGround + ROCK_TOP || b.y < rockGround - 0.3) continue; // over it, or below its ledge
         const dx = b.x - it.x, dz = b.z - it.z;
         const dist = Math.sqrt(dx * dx + dz * dz);
         if (dist < ROCK_BLOCK_DISTANCE && dist > 1e-6) {
@@ -580,10 +593,17 @@ class Lab implements LabEngine {
         fly.brainClock += this.brainDt;
         if (fly.brainClock <= 0) fly.brainClock = this.brainDt;
       }
-      fly.energy += stepBody(fly.body, fly.action, clampedDt) * clampedDt;
-      const before = fly.body.heading;
-      applyWalls(fly.body);
-      if (fly.body.heading !== before) fly.touch = 1;
+      const b = fly.body, prevX = b.x, prevZ = b.z;
+      fly.energy += stepBody(b, fly.action, clampedDt, this.ground(prevX, prevZ)) * clampedDt;
+      const before = b.heading;
+      applyWalls(b);
+      if (b.heading !== before) fly.touch = 1;
+      if (this.terrain.length) {
+        if (blockTerrain(this.terrain, b, prevX, prevZ, FLY_RADIUS)) fly.touch = 1;
+        const g = this.ground(b.x, b.z);
+        if (!b.airborne) b.y = g; // walking off a mesa edge drops you to the floor below
+        else if (b.y < g) b.y = g;
+      }
       this.applyRockCollisions(fly);
     }
     this.applyFlyCollisions();
@@ -658,6 +678,7 @@ class Lab implements LabEngine {
       selectedFly: fly.id,
       marks: this.marks.map((m) => ({ ...m })),
       relations: [...this.relations.values()].filter((r) => ids.has(r.from) && ids.has(r.to)).map((r) => ({ ...r })),
+      terrain: this.terrain.map((t) => ({ ...t })),
     };
   }
 

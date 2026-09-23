@@ -117,7 +117,7 @@ test('sensor isolation: the movement network is a pure function of one observati
   assert.deepEqual(policy.act(obs), policy.act(obs));
   // Its only input is the observation (no coordinates, sources or reward assignment).
   assert.equal(policy.act.length, 1); // (obs), plus an optional output buffer
-  assert.equal(OBS_SIZE, 16);
+  assert.equal(OBS_SIZE, 17);
 });
 
 test('public sensors match displayed brain sensory activity', () => {

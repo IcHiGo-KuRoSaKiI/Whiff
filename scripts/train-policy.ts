@@ -21,6 +21,10 @@ const POP_PAIRS = 32; // 32 directions, each tried + and −
 const TOP = 16; // ARS: learn only from the best directions
 const FIRST = OBS_SIZE * HIDDEN + HIDDEN + HIDDEN * ACT_SIZE; // skip weights + output biases live from here to the end
 const SIGMA = 0.08;
+// Exploration is wider on the fly-or-land output and on the new 'ground ahead' input: flying has
+// never been tried by the previous network, so small noise would almost never discover it.
+// This only widens the search; the reward is still bites − energy.
+const sigmaFor = (k: number) => { const r = k - FIRST, a = Math.floor(r / OBS_SIZE), i = r % OBS_SIZE; if (k >= FIRST + ACT_SIZE * OBS_SIZE) return k === PARAM_COUNT - 1 ? 0.3 : SIGMA; return a === 3 || i === OBS_SIZE - 1 ? 0.3 : SIGMA; };
 let LR = 0.02;
 const EPISODES = 6;
 const VALIDATION_SEEDS = Array.from({ length: 12 }, (_, i) => 900_000 + i);
@@ -77,8 +81,8 @@ if (!isMainThread) {
     const noise = Array.from({ length: POP_PAIRS }, () => { const e = new Float64Array(PARAM_COUNT); for (let k = FIRST; k < PARAM_COUNT; k++) e[k] = gauss(); return e; });
     const jobs: Job[] = [];
     noise.forEach((eps, k) => {
-      jobs.push({ id: 2 * k, params: Array.from(theta, (t, i) => t + SIGMA * eps[i]), seeds });
-      jobs.push({ id: 2 * k + 1, params: Array.from(theta, (t, i) => t - SIGMA * eps[i]), seeds });
+      jobs.push({ id: 2 * k, params: Array.from(theta, (t, i) => t + sigmaFor(i) * eps[i]), seeds });
+      jobs.push({ id: 2 * k + 1, params: Array.from(theta, (t, i) => t - sigmaFor(i) * eps[i]), seeds });
     });
     const scores = await evaluateAll(jobs);
     // ARS: keep the TOP directions by max(r+, r−), scale the step by those rewards' spread.
@@ -87,7 +91,7 @@ if (!isMainThread) {
     const used = dirs.flatMap((d) => [d.plus, d.minus]);
     const mu = used.reduce((a, b) => a + b, 0) / used.length;
     const sd = Math.sqrt(used.reduce((a, b) => a + (b - mu) ** 2, 0) / used.length) || 1;
-    for (const d of dirs) for (let i = FIRST; i < PARAM_COUNT; i++) theta[i] += (LR / (TOP * sd)) * (d.plus - d.minus) * d.eps[i];
+    for (const d of dirs) for (let i = FIRST; i < PARAM_COUNT; i++) theta[i] += (LR / (TOP * sd)) * (d.plus - d.minus) * d.eps[i] * (sigmaFor(i) / SIGMA);
     const mean = scores.reduce((a, b) => a + b, 0) / scores.length;
     // Collapse guard: if every candidate scores the same, the outputs have saturated
     // (usually "stand still"). Go back to the best validated network with a smaller step.

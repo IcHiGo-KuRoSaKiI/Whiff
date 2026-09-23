@@ -9,7 +9,7 @@
  * source identities, no reward assignment ever reach it.
  */
 
-export const OBS_SIZE = 16;
+export const OBS_SIZE = 17;
 export const HIDDEN = 16;
 export const ACT_SIZE = 4;
 // Layout: W1 [HIDDEN×OBS], b1 [HIDDEN], W2 [ACT×HIDDEN], skip [ACT×OBS], b2 [ACT].
@@ -19,7 +19,8 @@ export const PARAM_COUNT = OBS_SIZE * HIDDEN + HIDDEN + HIDDEN * ACT_SIZE + ACT_
 export const OBS_NAMES = [
   'value', 'value side (right − left)', 'value change', 'smell strength', 'smell side (right − left)',
   'fly ahead', 'fly right', 'fly behind', 'fly left', 'touch',
-  'height', 'climb speed', 'in the air', 'hunger', 'speed', 'fly smell',
+  'height above ground', 'climb speed', 'in the air', 'hunger', 'speed', 'fly smell',
+  'ground ahead (up = +)',
 ] as const;
 
 /** [turn −1..1, thrust 0..1, climb −1..1, fly intent −1..1] */

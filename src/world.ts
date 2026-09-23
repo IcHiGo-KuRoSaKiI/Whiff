@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { Snapshot, Odor, WorldItem, WorldItemKind, FlyView } from './simulation/types';
+import type { Snapshot, Odor, WorldItem, WorldItemKind, FlyView, TerrainBlock } from './simulation/types';
+import { groundAt } from './simulation/terrain';
 
 const HALF = 16; // must match the engine's WORLD_HALF
 const ITEM_BOUND = 15;
@@ -71,6 +72,9 @@ export class FlyWorld {
   private showPlumes = false;
   private selectedItem: string | null = null;
   private selectionRing = new THREE.Mesh(new THREE.RingGeometry(.84, .92, 48), new THREE.MeshBasicMaterial({ color: 0x426437, side: THREE.DoubleSide, depthWrite: false }));
+  private terrainKey = '';
+  private terrainMeshes: THREE.Mesh[] = [];
+  private blocks: TerrainBlock[] = [];
   private frameTimes: number[] = [];
   private lastFrame = performance.now();
   private pixelRatio: number;
@@ -281,6 +285,7 @@ export class FlyWorld {
 
   update(s: Snapshot, realTime: number) {
     this.adaptResolution();
+    this.syncTerrain(s.terrain ?? []);
     this.syncItems(s.items);
     const selected = s.items.find(it => it.uid === this.selectedItem); this.selectionRing.visible = !!selected; if (selected) this.selectionRing.position.set(selected.x, .13, selected.z);
     this.snapshot = s;
@@ -351,12 +356,13 @@ export class FlyWorld {
       else w.visible = f.airborne; // blur discs
     });
     rig.antennae.forEach((a, i) => { if (!selected) return; const v = Math.max(...(i ? s.sensors.right : s.sensors.left)); (a.material as THREE.MeshStandardMaterial).emissive.setRGB(v * .18, v * .12, 0); });
-    rig.shadow.position.set(f.x, .055, f.z);
-    const h = Math.max(0, f.y);
+    const floor = this.g(f.x, f.z);
+    rig.shadow.position.set(f.x, floor + .055, f.z);
+    const h = Math.max(0, f.y - floor);
     rig.shadow.scale.setScalar(1 + h * .12); (rig.shadow.material as THREE.MeshBasicMaterial).opacity = .28;
     rig.heightLine.visible = f.airborne && h > .25;
-    if (rig.heightLine.visible) { rig.heightLine.position.set(f.x, .06, f.z); rig.heightLine.scale.set(1, h, 1); rig.heightLine.computeLineDistances(); }
-    rig.ring.visible = selected; rig.ring.position.set(f.x, .075, f.z);
+    if (rig.heightLine.visible) { rig.heightLine.position.set(f.x, floor + .06, f.z); rig.heightLine.scale.set(1, h, 1); rig.heightLine.computeLineDistances(); }
+    rig.ring.visible = selected; rig.ring.position.set(f.x, floor + .075, f.z);
     const p = this.project(f.x, f.y + 1.15, f.z);
     rig.label.style.left = `${p.left}px`; rig.label.style.top = `${p.top}px`; rig.label.hidden = !p.visible;
     rig.label.classList.toggle('selected', selected); rig.label.classList.toggle('compact', phone && !selected); rig.label.setAttribute('aria-pressed', String(selected));
@@ -365,6 +371,21 @@ export class FlyWorld {
   }
 
   drawCalls() { return this.renderer.info.render.calls; }
+  private g(x: number, z: number) { return this.blocks.length ? groundAt(this.blocks, x, z) : 0; }
+
+  /** Mesas (flat tops you can land on) and ridges (walls). Rebuilt only when the terrain changes. */
+  private syncTerrain(blocks: TerrainBlock[]) {
+    const key = JSON.stringify(blocks); if (key === this.terrainKey) return; this.terrainKey = key; this.blocks = blocks;
+    for (const m of this.terrainMeshes) { this.scene.remove(m); m.geometry.dispose(); }
+    this.terrainMeshes = [];
+    for (const t of blocks) {
+      const side = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.d), mat(t.kind === 'ridge' ? 0x8c8a74 : 0xb09d78, .9));
+      side.position.set(t.x, t.h / 2, t.z); side.castShadow = true; side.receiveShadow = true;
+      const top = new THREE.Mesh(new THREE.BoxGeometry(t.w + .04, .08, t.d + .04), mat(t.kind === 'ridge' ? 0x9aa087 : 0x9fb383, .85));
+      top.position.set(t.x, t.h + .02, t.z); top.receiveShadow = true;
+      this.scene.add(side, top); this.terrainMeshes.push(side, top);
+    }
+  }
 
   /** Grabbing the selected object (or its label) starts a potential drag; the orbit stays off until release. */
   private maybeStartDrag(e: PointerEvent) {
@@ -389,12 +410,14 @@ export class FlyWorld {
     const p = this.groundAt(e.clientX, e.clientY); if (!p) return;
     const snap = (v: number) => THREE.MathUtils.clamp(Math.round(v * 2) / 2, -ITEM_BOUND, ITEM_BOUND);
     d.x = snap(p.x + d.ox); d.z = snap(p.z + d.oz); d.ok = this.canMove?.(d.uid, d.x, d.z) ?? true;
-    this.ghost.visible = true; this.ghost.position.set(d.x, .09, d.z);
+    this.ghost.visible = true; this.ghost.position.set(d.x, this.g(d.x, d.z) + .09, d.z);
     (this.ghost.material as THREE.MeshBasicMaterial).color.set(d.ok ? 0x3f8f3a : 0xc0553d);
   }
   private groundAt(clientX: number, clientY: number): THREE.Vector3 | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.raycaster.setFromCamera(new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1), this.camera);
+    const hit = this.terrainMeshes.length ? this.raycaster.intersectObjects(this.terrainMeshes, false)[0] : undefined;
+    if (hit) return hit.point.clone();
     const p = new THREE.Vector3();
     return this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : null;
   }
@@ -431,8 +454,7 @@ export class FlyWorld {
       if (this.placement === 'remove') { if (nearest) this.onRemove?.(nearest.uid); } else this.onSelect?.(nearest?.uid ?? null);
       return;
     }
-    this.raycaster.setFromCamera(new THREE.Vector2((e.clientX - rect.left) / rect.width * 2 - 1, -(e.clientY - rect.top) / rect.height * 2 + 1), this.camera);
-    const p = new THREE.Vector3(); if (this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -.1), p)) {
+    const p = this.groundAt(e.clientX, e.clientY); if (p) {
       // Ignore drops outside the room instead of silently placing them at a wall.
       if (Math.abs(p.x) > HALF || Math.abs(p.z) > HALF) return;
       const x = THREE.MathUtils.clamp(p.x, -ITEM_BOUND, ITEM_BOUND), z = THREE.MathUtils.clamp(p.z, -ITEM_BOUND, ITEM_BOUND);
@@ -467,8 +489,9 @@ export class FlyWorld {
         view = { group, food, plume, label }; this.itemViews.set(item.uid, view); this.scene.add(group);
       }
       const dragged = this.drag?.active && this.drag.uid === item.uid;
-      view.group.position.set(dragged ? this.drag!.x : item.x, dragged ? .25 : 0, dragged ? this.drag!.z : item.z); view.food.forEach((mesh, i) => mesh.visible = i < item.foodPortions);
-      const pos = dragged ? this.project(this.drag!.x, 1.2, this.drag!.z) : this.project(item.x, .95, item.z); view.label.style.left = `${pos.left}px`; view.label.style.top = `${pos.top}px`;
+      const ix = dragged ? this.drag!.x : item.x, iz = dragged ? this.drag!.z : item.z;
+      view.group.position.set(ix, this.g(ix, iz) + (dragged ? .25 : 0), iz); view.food.forEach((mesh, i) => mesh.visible = i < item.foodPortions);
+      const pos = this.project(ix, this.g(ix, iz) + (dragged ? 1.2 : .95), iz); view.label.style.left = `${pos.left}px`; view.label.style.top = `${pos.top}px`;
       view.label.hidden = !pos.visible; view.label.classList.toggle('selected', item.uid === this.selectedItem); view.label.setAttribute('aria-pressed', String(item.uid === this.selectedItem));
       view.label.textContent = item.kind === 'rock' ? 'Rock' : `${item.kind.startsWith('food') ? 'Food' : 'Smell'} ${item.kind.endsWith('a') ? 'A' : 'B'}${item.kind.startsWith('food') ? ` · ${item.foodPortions}` : ''}`;
       // Kind can change in place (A ⇄ B): recolour the smell cloud to match.

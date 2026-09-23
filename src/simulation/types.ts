@@ -1,4 +1,6 @@
 /** World state belongs to the environment. A fly's brain sees its own senses only. */
+import type { TerrainBlock } from './terrain';
+export type { TerrainBlock };
 export type Odor = 'A' | 'B';
 export interface Source { id: Odor; x: number; z: number; foodPortions: number; }
 
@@ -66,6 +68,8 @@ export interface Snapshot {
   selectedFly: string;
   marks: ScentMark[];
   relations: Relation[];
+  /** Raised terrain blocks (empty on flat worlds). */
+  terrain: TerrainBlock[];
 }
 export interface Evaluation {
   trials: number; trainedSuccess: number; baselineSuccess: number;
@@ -80,6 +84,8 @@ export interface LabOptions {
   brain?: { kcFraction?: number; hz?: number };
   /** 'items' turns the two starter dishes into ordinary movable/removable food items (the app does this). */
   starterDishes?: 'sources' | 'items';
+  /** Raised blocks: mesas (land on top) and ridges (walls). Walkers can't climb them; flyers can go over. */
+  terrain?: TerrainBlock[];
   /** Maximum flies allowed in this lab (default 12, clamped to 1..12). */
   maxFlies?: number;
 }

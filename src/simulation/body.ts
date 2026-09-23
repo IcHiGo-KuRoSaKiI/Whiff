@@ -22,7 +22,8 @@ export interface Body {
 }
 
 /** Energy cost per second of what the body just did. */
-export function stepBody(b: Body, act: Action, dt: number): number {
+/** `ground` is the height of the floor under the fly (terrain), 0 on flat ground. */
+export function stepBody(b: Body, act: Action, dt: number, ground = 0): number {
   const [turn, thrust, climb, fly] = act;
   if (!b.airborne && fly > 0.3) {
     b.airborne = true; b.airtime = 0; b.vy = TAKEOFF_VY;
@@ -38,8 +39,8 @@ export function stepBody(b: Body, act: Action, dt: number): number {
     b.vy += (targetVy - b.vy) * Math.min(1, 4 * dt);
     b.y += b.vy * dt;
     if (b.y > CEILING) { b.y = CEILING; b.vy = Math.min(0, b.vy); }
-    if (b.y <= 0) {
-      b.y = 0;
+    if (b.y <= ground) {
+      b.y = ground;
       if (b.airtime > MIN_AIRTIME) { b.airborne = false; b.vy = 0; b.speed = Math.min(b.speed, WALK_SPEED); }
       else b.vy = Math.max(0, b.vy);
     }
@@ -47,7 +48,7 @@ export function stepBody(b: Body, act: Action, dt: number): number {
   } else {
     b.heading += turn * WALK_TURN * dt;
     b.speed = WALK_SPEED * thrust;
-    b.y = 0; b.vy = 0;
+    b.y = ground; b.vy = 0;
     cost = 0.02 + 0.03 * b.speed;
   }
   b.x += Math.sin(b.heading) * b.speed * dt;
