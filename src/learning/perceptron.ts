@@ -1,6 +1,7 @@
 /**
- * Pure-math single-layer perceptron for the "center pixel lit" task on a
- * 3x3 LED grid (9 inputs, indices 0..8 read row-major, index 4 is centre).
+ * Pure-math single-layer perceptron: one knob (weight) per light plus a
+ * bias. The lesson uses 16 lights (a 4x4 grid, row-major), but nothing
+ * here depends on the grid shape beyond "inputs and knobs line up".
  *
  * This module has no rendering, DOM or simulation-engine dependencies. It
  * is the classic Rosenblatt perceptron: a linear threshold unit trained
@@ -33,20 +34,18 @@ export interface LearningStep {
   biasDelta: number;
 }
 
-const GRID_SIZE = 9;
-
-/** Creates a fresh perceptron: 9 zero weights, bias -0.5, learning rate 0.2. */
-export function createPerceptron(): Perceptron {
+/** Creates a fresh perceptron: `size` zero weights (16 by default), bias -0.5, learning rate 0.2. */
+export function createPerceptron(size = 16): Perceptron {
   return {
-    weights: new Array(GRID_SIZE).fill(0),
+    weights: new Array(size).fill(0),
     bias: -0.5,
     rate: 0.2,
   };
 }
 
 function validateModel(model: Perceptron): void {
-  if (!Array.isArray(model.weights) || model.weights.length !== GRID_SIZE) {
-    throw new RangeError(`Perceptron.weights must have exactly ${GRID_SIZE} entries`);
+  if (!Array.isArray(model.weights) || model.weights.length === 0) {
+    throw new RangeError('Perceptron.weights must be a non-empty array');
   }
   for (let i = 0; i < model.weights.length; i++) {
     const w = model.weights[i];
@@ -62,9 +61,9 @@ function validateModel(model: Perceptron): void {
   }
 }
 
-function validateInput(input: number[]): void {
-  if (!Array.isArray(input) || input.length !== GRID_SIZE) {
-    throw new RangeError(`input must have exactly ${GRID_SIZE} entries`);
+function validateInput(input: number[], size: number): void {
+  if (!Array.isArray(input) || input.length !== size) {
+    throw new RangeError(`input must have exactly ${size} entries, one per knob`);
   }
   for (let i = 0; i < input.length; i++) {
     const v = input[i];
@@ -92,7 +91,7 @@ export interface Prediction {
  */
 export function predict(model: Perceptron, input: number[]): Prediction {
   validateModel(model);
-  validateInput(input);
+  validateInput(input, model.weights.length);
 
   const contributions = model.weights.map((w, i) => w * input[i]);
   const sum = contributions.reduce((acc, c) => acc + c, 0) + model.bias;
@@ -110,7 +109,7 @@ export function predict(model: Perceptron, input: number[]): Prediction {
  */
 export function learn(model: Perceptron, input: number[], target: 0 | 1): LearningStep {
   validateModel(model);
-  validateInput(input);
+  validateInput(input, model.weights.length);
   validateTarget(target);
 
   const before: Perceptron = {
@@ -145,50 +144,6 @@ export function learn(model: Perceptron, input: number[], target: 0 | 1): Learni
   };
 }
 
-// ---------------------------------------------------------------------------
-// Dataset: "center pixel lit" on a 3x3 grid (row-major indices 0..8, centre
-// is index 4). Target is 1 when the centre LED is lit, 0 when it is dark.
-// This makes the task linearly separable by construction (the centre pixel
-// alone determines the label), while the surrounding pixels vary across
-// cross / diagonal / corner / frame / edge shapes so the model must learn to
-// ignore them rather than memorise a single pattern.
-// ---------------------------------------------------------------------------
-
-/* eslint-disable no-multi-spaces */
-export const EXAMPLES: Example[] = [
-  {
-    name: 'cross-center-lit',
-    input: [0, 1, 0, 1, 1, 1, 0, 1, 0],
-    target: 1,
-  },
-  {
-    name: 'diagonal-x-center-lit',
-    input: [1, 0, 1, 0, 1, 0, 1, 0, 1],
-    target: 1,
-  },
-  {
-    name: 'lone-center-lit',
-    input: [0, 0, 0, 0, 1, 0, 0, 0, 0],
-    target: 1,
-  },
-  {
-    name: 'frame-center-dark',
-    input: [1, 1, 1, 1, 0, 1, 1, 1, 1],
-    target: 0,
-  },
-  {
-    name: 'top-left-corner-center-dark',
-    input: [1, 1, 0, 1, 0, 0, 0, 0, 0],
-    target: 0,
-  },
-  {
-    name: 'top-row-center-dark',
-    input: [1, 1, 1, 0, 0, 0, 0, 0, 0],
-    target: 0,
-  },
-];
-/* eslint-enable no-multi-spaces */
-
 export interface EpochResult {
   model: Perceptron;
   mistakes: number;
@@ -202,7 +157,7 @@ export interface EpochResult {
  * model, the number of misclassifications observed *before* each update,
  * and the full list of learning steps.
  */
-export function trainEpoch(model: Perceptron, examples: Example[] = EXAMPLES): EpochResult {
+export function trainEpoch(model: Perceptron, examples: Example[]): EpochResult {
   validateModel(model);
 
   let current = model;

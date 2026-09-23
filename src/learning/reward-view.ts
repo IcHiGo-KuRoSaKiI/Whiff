@@ -1,7 +1,7 @@
 /** Tab 3 — "Thumbs up, thumbs down": reward-only learning (REINFORCE). */
 import { createPolicy, confidence, sampleGuess, learnFromReward, type Policy, type RewardStep } from './reinforce';
-import { createPerceptron, predict, learn, type Perceptron } from './perceptron';
-import { shapeById, isShape, detectionStream, scoreDetector, makeRng, type ShapeId } from './shapes';
+import { createPerceptron, learn, type Perceptron } from './perceptron';
+import { SIZE, shapeById, withArticle, isShape, detectionStream, scoreLinear, makeRng, type ShapeId } from './shapes';
 import { mountDrawTest, miniGrid } from './draw-test';
 
 const pct = (p: number) => `${Math.round(p * 100)}%`;
@@ -24,7 +24,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     <div class="bench-input">
       <h2>It sees this</h2>
       <p>Tap lights to change it, or grab a new one. You decide what counts as right.</p>
-      <div class="led-grid" id="reward-grid">${Array.from({ length: 9 }, (_, i) => `<button class="led" data-rled="${i}" aria-label="Light ${i + 1}" aria-pressed="false"><span></span></button>`).join('')}</div>
+      <div class="led-grid" id="reward-grid">${Array.from({ length: SIZE }, (_, i) => `<button class="led" data-rled="${i}" aria-label="Light ${i + 1}" aria-pressed="false"><span></span></button>`).join('')}</div>
       <button class="lesson-quiet" id="reward-next">Give me a new pattern</button>
     </div>
     <div class="bench-weights">
@@ -57,7 +57,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
       <p class="plot-twist"><strong>Plot twist.</strong> I thought thumbs would be way slower than being told the answer. I measured it: nope, not reliably. With only yes or no, a 👎 basically <em>is</em> the answer ("not no" = yes). Reward learning gets painfully slow when there are tons of options, like chess moves, where a 👎 tells you almost nothing about which move was right.</p>
     </div>
     <div class="teach-side">
-      <h3>Score on all 512 patterns</h3>
+      <h3>Score on all 65,536 patterns</h3>
       <svg class="race" id="race" viewBox="0 0 320 170" role="img" aria-label="Balanced score over auto trials"></svg>
       <div class="race-key"><span><i class="k-reward"></i>Thumbs only</span><span><i class="k-told"></i>Told the answer (same patterns)</span></div>
     </div>
@@ -92,7 +92,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     $('reward-knobs').innerHTML = miniGrid(policy.weights, 'signed', 'big');
     $('reward-knob-note').textContent = `Knobs right now. Bias ${policy.bias >= 0 ? '+' : ''}${policy.bias.toFixed(2)}. Green = pushes toward yes.`;
     $('reward-tally').textContent = `Your thumbs so far: ${thumbs.up} 👍 · ${thumbs.down} 👎`;
-    $('auto-copy').textContent = `Auto gives the thumbs for you using one rule: "is it a ${shapeById(getShape()).name}?" (the shape picked in the first tab, one light off still counts). Half the patterns are near-copies of the shape, half are random junk. Meanwhile I train a told-the-answer machine on the exact same patterns so you can compare.`;
+    $('auto-copy').textContent = `Auto gives the thumbs for you using one rule: "is it ${withArticle(shapeById(getShape()).name)}?" (the shape picked in the first tab, one light off still counts). Half the patterns are near-copies of the shape, half are random junk. Meanwhile I train a told-the-answer machine on the exact same patterns so you can compare.`;
     drawRace();
     drawTest.refresh();
   }
@@ -114,8 +114,8 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     const shape = shapeById(r.shape);
     r.points.push({
       t: r.trials,
-      reward: scoreDetector((x) => (confidence(policy, x) >= 0.5 ? 1 : 0), shape).balanced,
-      told: scoreDetector((x) => predict(r.shadow, x).prediction, shape).balanced,
+      reward: scoreLinear(policy.weights, policy.bias, shape, [], true).balanced,
+      told: scoreLinear(r.shadow.weights, r.shadow.bias, shape).balanced,
     });
   }
 
@@ -137,7 +137,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
       if (race.trials % 10 === 0) scorePoint(race);
     }
     const p = race.points.at(-1)!;
-    $('auto-result').textContent = `${race.trials} auto trials on "${shape.name}". Thumbs-only: ${pct(p.reward)}. Told the answer: ${pct(p.told)}. (Balanced score, so "always say no" would get 50%, not 98%.)`;
+    $('auto-result').textContent = `${race.trials} auto trials on "${shape.name}". Thumbs-only: ${pct(p.reward)}. Told the answer: ${pct(p.told)}. (Balanced score, so "always say no" would get 50%, not 99.97%.)`;
     newPattern();
     draw();
   }

@@ -18,13 +18,13 @@ export function mountCluster(host: HTMLElement) {
   <section class="bench cluster-bench" aria-label="Unsupervised learning bench">
     <div class="bench-input">
       <h2>Here's a pattern</h2>
-      <p>No answer this time. No yes, no no. Just a messy pattern.</p>
+      <p>No answer this time. No yes, no no. Just a messy pattern on the same 4×4 board.</p>
       <div class="led-grid static" id="cluster-input" aria-label="Current pattern"></div>
       <p class="seen-count" id="cluster-seen"></p>
     </div>
     <div class="bench-weights">
       <h2>Three neurons fight over it</h2>
-      <p>Each neuron is nine numbers, drawn as brightness. They all start as grey mush. Whoever's closest to the pattern wins it.</p>
+      <p>Each neuron is sixteen numbers, one per light, drawn as brightness. They all start as grey mush. Whoever's closest to the pattern wins it.</p>
       <div class="neurons" id="neurons"></div>
     </div>
     <div class="bench-result">
@@ -46,7 +46,7 @@ export function mountCluster(host: HTMLElement) {
     <div>
       <h2>Nobody told it anything.</h2>
       <p>Keep feeding it patterns and each neuron ends up owning one kind of pattern. That's unsupervised learning: finding groups in data with zero labels.</p>
-      <p>But real talk, it found <em>groups</em>, not names. It has no clue neuron 2 is "the X one", it just knows those patterns look alike. And I picked three neurons, it didn't figure out there were three groups.</p>
+      <p>But real talk, it found <em>groups</em>, not names. It has no clue neuron 2 is "the Square one", it just knows those patterns look alike. And I picked three neurons, it didn't figure out there were three groups.</p>
       <button class="lesson-quiet" id="cluster-reveal">Psst, what's actually in the stream?</button>
       <p id="cluster-secret" hidden></p>
     </div>
@@ -98,7 +98,7 @@ export function mountCluster(host: HTMLElement) {
     const r = compete(protos, current);
     if (phase === 1) {
       draw('compare');
-      $('cluster-caption').textContent = `1. Compare the pattern to every neuron: add up (light − brightness)² over all nine spots. ${r.distances.map((d, k) => `N${k + 1}: ${d.toFixed(2)}`).join(', ')}.`;
+      $('cluster-caption').textContent = `1. Compare the pattern to every neuron: add up (light − brightness)² over all sixteen spots. ${r.distances.map((d, k) => `N${k + 1}: ${d.toFixed(2)}`).join(', ')}.`;
       $('cluster-trace').textContent = 'Next: pick the winner';
     } else if (phase === 2) {
       draw('win');

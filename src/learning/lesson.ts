@@ -13,7 +13,7 @@ const TABS = [
 
 export function mountLesson(host: HTMLElement, getFly: () => Snapshot) {
   host.innerHTML = `
-  <section class="lesson-intro"><div><h1>One grid. Three teachers.</h1><p>Nine lights and a few knobs. Same little machine every time, the only thing I change is how it gets taught.<br>Everything here is real math running in your browser. Poke it.</p></div><a href="#arena">Back to the fly ↗</a></section>
+  <section class="lesson-intro"><div><h1>One grid. Three teachers.</h1><p>Sixteen lights and a few knobs. Same little machine every time, the only thing I change is how it gets taught.<br>Everything here is real math running in your browser. Poke it.</p></div><a href="#arena">Back to the fly ↗</a></section>
   <div class="teacher-tabs" role="tablist" aria-label="How it gets taught">${TABS.map((t, i) => `<button role="tab" id="tab-${t.id}" aria-controls="panel-${t.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}"><strong>${t.label}</strong><span>${t.sub}</span></button>`).join('')}</div>
   ${TABS.map((t, i) => `<div role="tabpanel" id="panel-${t.id}" aria-labelledby="tab-${t.id}" class="teacher-panel" ${i ? 'hidden' : ''}></div>`).join('')}
   <section id="fly-connection" class="fly-bridge">
@@ -28,10 +28,10 @@ export function mountLesson(host: HTMLElement, getFly: () => Snapshot) {
     <p>Nobody tells the fly which smell means food. It walks around, eats, and food is its 👍, bitter stuff is its 👎. Here's its actual brain state right now:</p>
     <div class="bridge-flow"><div><strong>Smell</strong><span>Two antennae, two scents</span><p id="bridge-sense"></p></div><b>→</b><div><strong>Guess</strong><span>Scent × how much it likes it</span><p id="bridge-predict"></p></div><b>→</b><div><strong>Taste</strong><span>Food +1 · bitter −0.5 · empty 0</span><p id="bridge-reward"></p></div><b>→</b><div><strong>Update</strong><span>0.35 × surprise × scent</span><p id="bridge-memory"></p></div></div>
     <p class="bridge-note">Numbers from your paused fly. "Last" means its most recent meal or taste, so the antennae might read differently now.</p>
-    <p>One honest limit: a single layer of knobs can only draw one straight line between yes and no. It literally can't learn XOR. Real networks stack layers and train with backprop, which is a story for another day.</p>
+    <p>One honest limit, and you saw it yourself in “Slide the L”: a single layer of knobs can only draw one straight line between yes and no, so some jobs are flat-out impossible for it. Real networks stack layers and learn how to split the job with backprop. That’s a story for another day.</p>
     <a class="lesson-primary return-link" href="#arena">Go watch the fly learn ↗</a>
   </section>
-  <footer><span>Real math, tiny models, all in your browser.</span><span><a href="https://www.cs.cornell.edu/courses/cs4780/2018fa/lectures/lecturenote03.html" target="_blank" rel="noreferrer">Perceptron notes ↗</a> · <a href="https://playground.tensorflow.org/" target="_blank" rel="noreferrer">Bigger networks ↗</a></span></footer>`;
+  <footer><p class="credit">The knob board goes all the way back to Rosenblatt’s Mark I Perceptron (1958), which literally used motor-driven potentiometers as its weights. And shout-out to <a href="https://www.youtube.com/watch?v=l-9ALe3U-Fg" target="_blank" rel="noreferrer">this video ↗</a>, the hand-built knob machine in it is what got me hooked on building my own.</p><span><a href="https://www.cs.cornell.edu/courses/cs4780/2018fa/lectures/lecturenote03.html" target="_blank" rel="noreferrer">Perceptron notes ↗</a> · <a href="https://playground.tensorflow.org/" target="_blank" rel="noreferrer">Bigger networks ↗</a></span></footer>`;
 
   const $ = (id: string) => host.querySelector<HTMLElement>('#' + id)!;
   const supervised = mountSupervised($('panel-told'));

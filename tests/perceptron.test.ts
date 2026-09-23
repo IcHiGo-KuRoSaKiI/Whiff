@@ -1,13 +1,36 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createPerceptron,
+  createPerceptron as createDefault,
   predict,
   learn,
   trainEpoch,
-  EXAMPLES,
 } from '../src/learning/perceptron.js';
-import type { Perceptron } from '../src/learning/perceptron.js';
+import type { Perceptron, Example } from '../src/learning/perceptron.js';
+
+// The rule doesn't care about grid size, so the worked examples below use a
+// small 9-light (3x3) perceptron: centre light (index 4) lit means yes.
+const createPerceptron = () => createDefault(9);
+const EXAMPLES: Example[] = [
+  { name: 'cross-center-lit', input: [0, 1, 0, 1, 1, 1, 0, 1, 0], target: 1 },
+  { name: 'diagonal-x-center-lit', input: [1, 0, 1, 0, 1, 0, 1, 0, 1], target: 1 },
+  { name: 'lone-center-lit', input: [0, 0, 0, 0, 1, 0, 0, 0, 0], target: 1 },
+  { name: 'frame-center-dark', input: [1, 1, 1, 1, 0, 1, 1, 1, 1], target: 0 },
+  { name: 'top-left-corner-center-dark', input: [1, 1, 0, 1, 0, 0, 0, 0, 0], target: 0 },
+  { name: 'top-row-center-dark', input: [1, 1, 1, 0, 0, 0, 0, 0, 0], target: 0 },
+];
+
+test('createPerceptron (lesson default): sixteen zero knobs, one per light of the 4x4 board', () => {
+  const model = createDefault();
+  assert.deepEqual(model.weights, new Array(16).fill(0));
+  assert.equal(model.bias, -0.5);
+  assert.equal(model.rate, 0.2);
+});
+
+test('predict: input length must match the knob count', () => {
+  assert.throws(() => predict(createDefault(), new Array(9).fill(0)), RangeError);
+  assert.doesNotThrow(() => predict(createDefault(), new Array(16).fill(0)));
+});
 
 test('createPerceptron: nine zero weights, bias -0.5, rate 0.2', () => {
   const model = createPerceptron();
@@ -220,6 +243,7 @@ test('predict: throws RangeError on non-finite input values', () => {
 test('predict: throws RangeError on malformed model (wrong weight count, non-finite bias/rate)', () => {
   const input = new Array(9).fill(0);
   assert.throws(() => predict({ weights: new Array(8).fill(0), bias: 0, rate: 0.2 }, input), RangeError);
+  assert.throws(() => predict({ weights: [], bias: 0, rate: 0.2 }, []), RangeError);
   assert.throws(() => predict({ weights: new Array(9).fill(0), bias: Number.NaN, rate: 0.2 }, input), RangeError);
   assert.throws(() => predict({ weights: new Array(9).fill(0), bias: 0, rate: 0 }, input), RangeError);
   assert.throws(() => predict({ weights: new Array(9).fill(0), bias: 0, rate: 1.5 }, input), RangeError);

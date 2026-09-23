@@ -1,5 +1,5 @@
 /**
- * Reward-only learning (REINFORCE) for a yes/no guesser on the 3x3 grid.
+ * Reward-only learning (REINFORCE) for a yes/no guesser on the 4x4 grid.
  * The model is never told the right answer: it guesses, receives +1 or −1,
  * and nudges its weights to make rewarded guesses more likely.
  */
@@ -21,8 +21,8 @@ export interface RewardStep {
   after: Policy;
 }
 
-export function createPolicy(rate = 0.5): Policy {
-  return { weights: new Array(9).fill(0), bias: 0, rate };
+export function createPolicy(rate = 0.5, size = 16): Policy {
+  return { weights: new Array(size).fill(0), bias: 0, rate };
 }
 
 export const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));

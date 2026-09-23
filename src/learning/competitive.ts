@@ -1,12 +1,12 @@
 /**
  * Unsupervised competitive learning ("winner takes all", online k-means)
- * on the 3x3 grid. No labels exist anywhere in this module: the stream
+ * on the 4x4 grid. No labels exist anywhere in this module: the stream
  * yields bare patterns, and learning only ever sees a pattern.
  */
-import { makeRng, SHAPES, type Shape } from './shapes';
+import { makeRng, SHAPES, SIZE, type Shape } from './shapes';
 
 export interface Prototypes {
-  /** One 9-weight row per neuron; each weight is a brightness in [0, 1]. */
+  /** One 16-weight row per neuron; each weight is a brightness in [0, 1]. */
   weights: number[][];
   rate: number;
 }
@@ -30,7 +30,7 @@ export interface CompetitiveStep extends CompeteResult {
  */
 export function createPrototypes(seed = 3, count = 3, rate = 0.15): Prototypes {
   const rng = makeRng(seed);
-  return { weights: Array.from({ length: count }, () => Array.from({ length: 9 }, () => 0.4 + rng() * 0.2)), rate };
+  return { weights: Array.from({ length: count }, () => Array.from({ length: SIZE }, () => 0.4 + rng() * 0.2)), rate };
 }
 
 export function compete(protos: Prototypes, input: number[]): CompeteResult {
@@ -48,7 +48,7 @@ export function learnCompetitive(protos: Prototypes, input: number[]): Competiti
 }
 
 /** The shapes hidden in the unlabelled stream. Only tests and the page's reveal read these. */
-export const HIDDEN_SHAPES: Shape[] = ['cross', 'x', 'frame'].map((id) => SHAPES.find((s) => s.id === id)!);
+export const HIDDEN_SHAPES: Shape[] = ['t', 'square', 'line'].map((id) => SHAPES.find((s) => s.id === id)!);
 
 /** Unlabelled stream: a random hidden shape with 1–2 random lights flipped. */
 export function unlabelledStream(seed: number, shapes: Shape[] = HIDDEN_SHAPES): () => number[] {
@@ -56,10 +56,10 @@ export function unlabelledStream(seed: number, shapes: Shape[] = HIDDEN_SHAPES):
   return () => {
     const p = [...shapes[Math.floor(rng() * shapes.length)].pixels];
     const flips = rng() < 0.5 ? 1 : 2;
-    const a = Math.floor(rng() * 9);
+    const a = Math.floor(rng() * SIZE);
     p[a] = 1 - p[a];
     if (flips === 2) {
-      const b = (a + 1 + Math.floor(rng() * 8)) % 9;
+      const b = (a + 1 + Math.floor(rng() * (SIZE - 1))) % SIZE;
       p[b] = 1 - p[b];
     }
     return p;

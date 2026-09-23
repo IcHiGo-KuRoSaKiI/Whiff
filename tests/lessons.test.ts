@@ -1,51 +1,131 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPerceptron, predict, learn, trainUntilConverged } from '../src/learning/perceptron.js';
-import { SHAPES, hamming, isShape, detectionSet, scoreDetector, detectionStream, makeRng } from '../src/learning/shapes.js';
+import { createPerceptron, predict, learn, trainEpoch, trainUntilConverged } from '../src/learning/perceptron.js';
+import {
+  SHAPES, SIZE, PATTERN_COUNT, hamming, isShape, detectionSet, scoreDetector, scoreLinear, detectionStream, makeRng,
+  linearDecisions, allPatterns, toMask, L_SPOTS, J_SPOTS, T_SPOTS, PROOF, isAnyL, slideSet, anyLTruthAll, scoreDecisions,
+} from '../src/learning/shapes.js';
+import { trainStack, stackDecisions, stackVotes } from '../src/learning/stack.js';
 import { createPrototypes, compete, learnCompetitive, unlabelledStream, HIDDEN_SHAPES } from '../src/learning/competitive.js';
 import { createPolicy, confidence, sampleGuess, learnFromReward } from '../src/learning/reinforce.js';
 
 // ---------- shapes / supervised detection ----------
 
-test('shapes: every pair differs in at least 3 lights', () => {
-  for (const a of SHAPES) for (const b of SHAPES) if (a !== b) assert.ok(hamming(a.pixels, b.pixels) >= 3, `${a.id}/${b.id}`);
+test('shapes: 4x4, and every pair differs in at least 3 lights', () => {
+  for (const a of SHAPES) {
+    assert.equal(a.pixels.length, SIZE);
+    for (const b of SHAPES) if (a !== b) assert.ok(hamming(a.pixels, b.pixels) >= 3, `${a.id}/${b.id}`);
+  }
 });
 
-test('detection sets agree with the ground-truth rule and contain 10 positives', () => {
+test('detection sets agree with the ground-truth rule and contain 17 positives', () => {
   for (const shape of SHAPES) {
     const set = detectionSet(shape);
     for (const ex of set) assert.equal(ex.target, isShape(ex.input, shape));
-    assert.equal(set.filter((e) => e.target === 1).length, 10);
+    assert.equal(set.filter((e) => e.target === 1).length, 17);
     assert.equal(new Set(set.map((e) => e.name)).size, set.length, 'no duplicates');
   }
+});
+
+test('fast linear scoring matches predict() on every one of the 65,536 patterns', () => {
+  const { model } = trainUntilConverged(createPerceptron(), detectionSet(SHAPES[2]), 50);
+  const fast = linearDecisions(model.weights, model.bias);
+  const all = allPatterns();
+  assert.equal(all.length, PATTERN_COUNT);
+  for (let n = 0; n < PATTERN_COUNT; n++) assert.equal(fast[n], predict(model, all[n]).prediction, `mask ${n}`);
+  const policy = createPolicy();
+  policy.weights = model.weights.map((w) => -w);
+  policy.bias = 0.3;
+  const fastP = linearDecisions(policy.weights, policy.bias, true);
+  for (let n = 0; n < PATTERN_COUNT; n += 7) assert.equal(fastP[n], confidence(policy, all[n]) >= 0.5 ? 1 : 0);
+  assert.equal(toMask(all[12345]), 12345);
 });
 
 test('the perceptron reaches a zero-mistake pass within 50 passes for every shape', () => {
   for (const shape of SHAPES) {
     const r = trainUntilConverged(createPerceptron(), detectionSet(shape), 50);
     assert.ok(r.converged, `${shape.id} did not converge: ${r.history.join(',')}`);
-    assert.equal(r.history.at(-1), 0);
     for (const ex of detectionSet(shape)) assert.equal(predict(r.model, ex.input).prediction, ex.target);
   }
 });
 
-test('512-pattern score after convergence: all seen patterns right, unseen measured', () => {
+test('65,536-pattern score after convergence: all seen right, every near-copy caught, unseen measured', () => {
   for (const shape of SHAPES) {
     const set = detectionSet(shape);
     const { model } = trainUntilConverged(createPerceptron(), set, 50);
-    const s = scoreDetector((x) => predict(model, x).prediction, shape, set);
+    const s = scoreLinear(model.weights, model.bias, shape, set);
     assert.equal(s.seenCorrect, s.seenTotal);
-    assert.equal(s.shapeTotal, 10);
-    assert.equal(s.otherTotal, 502);
-    assert.equal(s.found, 10, `${shape.id} missed a near-copy`);
-    // Floor pinned from measured values (0.865–0.991); unseen patterns are never trained on.
-    assert.ok(s.balanced >= 0.85, `${shape.id} balanced ${s.balanced}`);
+    assert.equal(s.shapeTotal, 17);
+    assert.equal(s.otherTotal, PATTERN_COUNT - 17);
+    assert.equal(s.found, 17, `${shape.id} missed a near-copy`);
+    // Floor pinned from measured values (0.931–1.000); unseen patterns are never trained on.
+    assert.ok(s.balanced >= 0.92, `${shape.id} balanced ${s.balanced}`);
   }
 });
 
-test('scoreDetector: "always no" scores 50% balanced, not 98%', () => {
-  const s = scoreDetector(() => 0, SHAPES[0]);
-  assert.equal(s.balanced, 0.5);
+test('scoreDetector: "always no" scores 50% balanced, not 99.97%', () => {
+  assert.equal(scoreDetector(() => 0, SHAPES[0]).balanced, 0.5);
+});
+
+// ---------- slide the L: one board can't, stacked boards can ----------
+
+test('the L fits in six spots; reverse L in six; T in four', () => {
+  assert.equal(L_SPOTS.length, 6);
+  assert.equal(J_SPOTS.length, 6);
+  assert.equal(T_SPOTS.length, 4);
+  assert.deepEqual(L_SPOTS[0], SHAPES[0].pixels, 'spot 0 is the home L');
+});
+
+test('proof four: YES1 + YES2 light exactly the same lights as NO1 + NO2, so scores always tie', () => {
+  const sum = (a: number[], b: number[]) => a.map((v, i) => v + b[i]);
+  assert.deepEqual(sum(PROOF.yes[0], PROOF.yes[1]), sum(PROOF.no[0], PROOF.no[1]));
+  PROOF.yes.forEach((p) => assert.equal(isAnyL(p), 1));
+  PROOF.no.forEach((p) => assert.equal(isAnyL(p), 0));
+  const rng = makeRng(99);
+  for (let trial = 0; trial < 200; trial++) {
+    const model = { weights: Array.from({ length: SIZE }, () => rng() * 4 - 2), bias: rng() * 4 - 2, rate: 0.2 };
+    const s = (p: number[]) => predict(model, p).sum;
+    assert.ok(Math.abs(s(PROOF.yes[0]) + s(PROOF.yes[1]) - s(PROOF.no[0]) - s(PROOF.no[1])) < 1e-9);
+    const bothYes = s(PROOF.yes[0]) >= 0 && s(PROOF.yes[1]) >= 0;
+    if (bothYes) assert.ok(s(PROOF.no[0]) >= 0 || s(PROOF.no[1]) >= 0, 'a NO must clear the line too');
+  }
+});
+
+test('slide set: six L yeses, contains the proof four, and one board never gets a clean round in 50', () => {
+  const set = slideSet();
+  assert.equal(set.filter((e) => e.target === 1).length, 6);
+  for (const p of [...PROOF.yes, ...PROOF.no]) assert.ok(set.some((e) => e.name === p.join('')));
+  const r = trainUntilConverged(createPerceptron(), set, 50);
+  assert.equal(r.converged, false);
+  assert.ok(Math.min(...r.history) > 0);
+});
+
+test('stacked boards: every board converges, the OR gets all practice right and finds all six L spots', () => {
+  const set = slideSet();
+  const stack = trainStack(set);
+  stack.boards.forEach((b, k) => assert.ok(b.converged, `board ${k}: ${b.history.join(',')}`));
+  for (const e of set) assert.equal(stackVotes(stack, e.input).some(Boolean) ? 1 : 0, e.target);
+  L_SPOTS.forEach((spot, k) => assert.deepEqual(stackVotes(stack, spot).map((v, i) => (v ? i : -1)).filter((i) => i >= 0), [k]));
+  const s = scoreDecisions(stackDecisions(stack), anyLTruthAll(), set);
+  assert.equal(s.found, 6);
+  // Measured 88.6% (26-pattern practice set); floor pinned just under it.
+  assert.ok(s.balanced >= 0.85, `stack balanced ${s.balanced}`);
+});
+
+test('more practice tightens the stack: 58 practice patterns instead of 26 reach 97%+ on all 65,536', () => {
+  const big = slideSet(5, 40);
+  const s = scoreDecisions(stackDecisions(trainStack(big)), anyLTruthAll(), big);
+  assert.equal(s.found, 6);
+  assert.ok(s.balanced >= 0.97, `measured ${s.balanced}`);
+});
+
+test('one board on "L anywhere" stays below the stack on all 65,536 patterns', () => {
+  const set = slideSet();
+  const one = trainUntilConverged(createPerceptron(), set, 50).model;
+  const single = scoreDecisions(linearDecisions(one.weights, one.bias), anyLTruthAll(), set);
+  const stacked = scoreDecisions(stackDecisions(trainStack(set)), anyLTruthAll(), set);
+  assert.ok(single.seenCorrect < single.seenTotal);
+  assert.ok(single.balanced < stacked.balanced, `${single.balanced} vs ${stacked.balanced}`);
 });
 
 // ---------- unsupervised competitive learning ----------
@@ -61,15 +141,16 @@ test('competitive: only the winner moves, toward the pattern', () => {
   assert.deepEqual(protos, createPrototypes(3), 'input prototypes are not mutated');
 });
 
-test('competitive: the stream yields bare 9-light patterns, no labels', () => {
+test('competitive: the stream yields bare 16-light patterns, no labels', () => {
   const next = unlabelledStream(1);
   for (let i = 0; i < 50; i++) {
     const p = next();
-    assert.ok(Array.isArray(p) && p.length === 9 && p.every((v) => v === 0 || v === 1));
+    assert.ok(Array.isArray(p) && p.length === SIZE && p.every((v) => v === 0 || v === 1));
   }
 });
 
-test('competitive: after 300 unlabelled patterns the three neurons settle on three different hidden shapes', () => {
+test('competitive: hidden shapes are far apart, and after 300 patterns the three neurons own three different ones', () => {
+  for (const a of HIDDEN_SHAPES) for (const b of HIDDEN_SHAPES) if (a !== b) assert.ok(hamming(a.pixels, b.pixels) >= 5);
   for (let seed = 1; seed <= 20; seed++) {
     let protos = createPrototypes(seed);
     const next = unlabelledStream(seed * 31);
@@ -102,37 +183,30 @@ test('reinforce: a thumbs-up makes the same guess more likely; a thumbs-down les
   }
 });
 
-function rewardVsSupervised(shape = SHAPES[0], seed = 11, trials = 1500) {
-  const next = detectionStream(shape, seed);
-  const rng = makeRng(seed + 1);
-  let policy = createPolicy();
-  let percep = createPerceptron();
-  const score = () => ({
-    reward: scoreDetector((x) => (confidence(policy, x) >= 0.5 ? 1 : 0), shape).balanced,
-    supervised: scoreDetector((x) => predict(percep, x).prediction, shape).balanced,
-  });
-  let rewardAt90 = -1, supervisedAt90 = -1;
-  for (let t = 1; t <= trials; t++) {
-    const x = next();
-    const truth = isShape(x, shape);
-    const guess = sampleGuess(policy, x, rng);
-    policy = learnFromReward(policy, x, guess, guess === truth ? 1 : -1).after;
-    percep = learn(percep, x, truth).after;
-    if (t % 10 === 0) {
-      const s = score();
-      if (rewardAt90 < 0 && s.reward >= 0.9) rewardAt90 = t;
-      if (supervisedAt90 < 0 && s.supervised >= 0.9) supervisedAt90 = t;
-      if (rewardAt90 > 0 && supervisedAt90 > 0) break;
-    }
-  }
-  return { ...score(), rewardAt90, supervisedAt90 };
-}
-
 test('reinforce: auto-rewarded and told-the-answer training both reach 90% balanced within 1500 trials', () => {
-  // Measured, not assumed: with only yes/no, a thumbs-down all but reveals the
-  // answer, so neither learner is reliably faster (it varies by shape/seed).
+  // Measured, not assumed: with only yes/no, a thumbs-down all but reveals
+  // the answer, so neither learner is reliably faster (it varies by shape).
   for (const shape of SHAPES) {
-    const r = rewardVsSupervised(shape);
-    assert.ok(r.rewardAt90 > 0 && r.supervisedAt90 > 0, `${shape.id}: ${JSON.stringify(r)}`);
+    const next = detectionStream(shape, 11);
+    const rng = makeRng(12);
+    let policy = createPolicy();
+    let percep = createPerceptron();
+    let rewardAt90 = -1, toldAt90 = -1;
+    for (let t = 1; t <= 1500 && (rewardAt90 < 0 || toldAt90 < 0); t++) {
+      const x = next();
+      const truth = isShape(x, shape);
+      const guess = sampleGuess(policy, x, rng);
+      policy = learnFromReward(policy, x, guess, guess === truth ? 1 : -1).after;
+      percep = learn(percep, x, truth).after;
+      if (t % 10) continue;
+      if (rewardAt90 < 0 && scoreLinear(policy.weights, policy.bias, shape, [], true).balanced >= 0.9) rewardAt90 = t;
+      if (toldAt90 < 0 && scoreLinear(percep.weights, percep.bias, shape).balanced >= 0.9) toldAt90 = t;
+    }
+    assert.ok(rewardAt90 > 0 && toldAt90 > 0, `${shape.id}: reward ${rewardAt90}, told ${toldAt90}`);
   }
+});
+
+test('trainEpoch counts mistakes before each fix (sanity for the mistakes chart)', () => {
+  const r = trainEpoch(createPerceptron(), detectionSet(SHAPES[0]));
+  assert.ok(r.mistakes > 0 && r.mistakes <= detectionSet(SHAPES[0]).length);
 });

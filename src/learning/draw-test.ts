@@ -1,8 +1,8 @@
 /**
- * Shared "draw and test" panel: a tappable 3x3 grid whose pattern is run
+ * Shared "draw and test" panel: a tappable 4x4 grid whose pattern is run
  * through whatever model a tab has trained. It never trains anything.
  */
-import { SHAPES } from './shapes';
+import { SHAPES, SIZE } from './shapes';
 
 export interface DrawTest {
   /** Re-run the current drawing through the model (after training, say). */
@@ -10,15 +10,21 @@ export interface DrawTest {
   pattern(): number[];
 }
 
-export function mountDrawTest(host: HTMLElement, opts: { id: string; title: string; hint: string; evaluate: (pattern: number[]) => string }): DrawTest {
-  let pattern = [...SHAPES[0].pixels];
+export interface Preset { id: string; name: string; pixels: number[] }
+
+export function mountDrawTest(
+  host: HTMLElement,
+  opts: { id: string; title: string; hint: string; evaluate: (pattern: number[]) => string; presets?: Preset[]; start?: number[] },
+): DrawTest {
+  const presets = opts.presets ?? SHAPES;
+  let pattern = [...(opts.start ?? presets[0].pixels)];
   host.classList.add('draw-test');
   host.innerHTML = `<div class="draw-copy"><h3>${opts.title}</h3><p>${opts.hint}</p></div>
     <div class="draw-body">
-      <div class="draw-grid" role="group" aria-label="Your drawing">${Array.from({ length: 9 }, (_, i) => `<button class="led" data-draw="${i}" aria-label="Light ${i + 1}" aria-pressed="false"><span></span></button>`).join('')}</div>
+      <div class="draw-grid" role="group" aria-label="Your drawing">${Array.from({ length: SIZE }, (_, i) => `<button class="led" data-draw="${i}" aria-label="Light ${i + 1}" aria-pressed="false"><span></span></button>`).join('')}</div>
       <div class="draw-side">
         <div class="draw-result" id="${opts.id}-result" aria-live="polite"></div>
-        <div class="draw-presets"><span>Start from</span>${SHAPES.map((s) => `<button data-preset="${s.id}" aria-label="Load ${s.name}"><span class="mini-grid">${s.pixels.map((v) => `<i class="${v ? 'on' : ''}"></i>`).join('')}</span>${s.name}</button>`).join('')}<button data-preset="clear">Clear</button></div>
+        <div class="draw-presets"><span>Start from</span>${presets.map((s) => `<button data-preset="${s.id}" aria-label="Load ${s.name}">${miniGrid(s.pixels)}${s.name}</button>`).join('')}<button data-preset="clear">Clear</button></div>
       </div>
     </div>`;
   const cells = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-draw]'));
@@ -32,15 +38,15 @@ export function mountDrawTest(host: HTMLElement, opts: { id: string; title: stri
   }
   cells.forEach((el, i) => (el.onclick = () => { pattern[i] = 1 - pattern[i]; refresh(); }));
   host.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((el) => (el.onclick = () => {
-    const shape = SHAPES.find((s) => s.id === el.dataset.preset);
-    pattern = shape ? [...shape.pixels] : new Array(9).fill(0);
+    const preset = presets.find((s) => s.id === el.dataset.preset);
+    pattern = preset ? [...preset.pixels] : new Array(SIZE).fill(0);
     refresh();
   }));
   refresh();
   return { refresh, pattern: () => [...pattern] };
 }
 
-/** Small read-only 3x3 picture; values 0..1 become brightness (or signed tint). */
+/** Small read-only 4x4 picture; values 0..1 become brightness (or signed tint). */
 export function miniGrid(values: number[], mode: 'bright' | 'signed' = 'bright', cls = ''): string {
   const max = Math.max(1e-6, ...values.map(Math.abs));
   return `<span class="mini-grid ${cls}">${values.map((v) => {
@@ -48,4 +54,9 @@ export function miniGrid(values: number[], mode: 'bright' | 'signed' = 'bright',
     const a = Math.abs(v) / max;
     return `<i style="--a:${a.toFixed(3)}" class="${v >= 0 ? 'pos' : 'neg'}"></i>`;
   }).join('')}</span>`;
+}
+
+/** 4x4 picture with a number in each cell (used by the proof card). */
+export function countGrid(values: number[], cls = ''): string {
+  return `<span class="count-grid ${cls}">${values.map((v) => `<i class="c${Math.min(v, 2)}">${v || ''}</i>`).join('')}</span>`;
 }
