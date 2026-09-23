@@ -460,3 +460,74 @@
   .teacher-panel{animation:none}
   .chapter-strip{scroll-behavior:auto}
 }
+
+/* ---- tab 3 explainable auto-play (2026-09-24) ---- */
+.reward-auto-chapter{padding:44px 0}
+.reward-secret{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:18px 22px;background:#f0f3e7;border:1px solid #dce2d2;border-radius:14px}
+.reward-secret h3{margin:0 0 6px;font-size:20px;letter-spacing:-.02em}
+.reward-secret h3 em{font-style:normal;color:#3d6b2a}
+.reward-secret p{max-width:74ch;margin:0!important;font-size:13px!important;line-height:1.65!important;color:#4d5f45!important}
+.reward-secret small{display:block;margin-top:6px;font-size:12px;color:#6d7a62}
+.reward-secret figure{flex:none;display:flex;align-items:center;gap:10px;margin:0}
+.reward-secret figure .mini-grid{margin:0}
+.reward-secret figcaption{max-width:105px;font-size:11px;line-height:1.35;color:#596b50}
+.secret-lock{position:relative;display:block;width:15px;height:12px;margin:0 0 5px 3px;border:2px solid #596b50;border-radius:3px}
+.secret-lock::before{content:'';position:absolute;left:2px;top:-9px;width:7px;height:8px;border:2px solid #596b50;border-bottom:0;border-radius:7px 7px 0 0}
+.reward-auto-dock{padding-top:16px}
+.reward-auto-layout{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,.8fr);gap:18px;align-items:start}
+.reward-auto-stage{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));min-height:260px;overflow:hidden;border:1px solid #dce2d2;border-radius:14px;background:#fbfcf6}
+.reward-auto-stage .auto-step{position:relative;display:flex;min-width:0;min-height:250px;flex-direction:column;align-items:center;justify-content:flex-start;gap:10px;padding:18px 12px;text-align:center;border-right:1px solid #dce2d2}
+.reward-auto-stage .auto-step:last-child{border-right:0}
+.reward-auto-stage .auto-step-num{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;background:#e4ebd3;color:#314f3b;font-size:12px;font-weight:750}
+.reward-auto-stage h3{margin:0;font-size:14px}
+.reward-auto-stage p{margin:0!important;font-size:13px!important;line-height:1.45!important;color:#4d5f45!important}
+.reward-auto-stage .mini-grid.big{margin:6px auto}
+.reward-auto-stage .guess-step,.reward-auto-stage .judge-step,.reward-auto-stage .update-step{opacity:.25;filter:saturate(.35);transition:opacity .22s ease-out,filter .22s ease-out,background .22s ease-out}
+.reward-auto-stage .is-shown{opacity:1;filter:none}
+.reward-auto-stage .judge-step.is-shown.right{background:#f1f6df}
+.reward-auto-stage .judge-step.is-shown.wrong{background:#f8ebe3}
+.auto-sure{width:100%}
+.auto-sure .sure-bar{margin:26px 0 12px}
+.auto-sure>strong,.judge-step>strong,.update-step>strong{display:block;font-size:13px;line-height:1.45;color:#27392d}
+.judge-thumb{display:block;margin:11px 0 4px;font-size:48px;line-height:1;transform-origin:center}
+.judge-step.is-shown .judge-thumb{animation:reward-judge-pop .42s cubic-bezier(.16,1,.3,1)}
+@keyframes reward-judge-pop{0%{transform:scale(.55);filter:blur(3px)}100%{transform:scale(1);filter:blur(0)}}
+.auto-knobs i{position:relative;transition:background .25s ease-out,transform .25s ease-out}
+.auto-knobs i.lit::after{content:'';position:absolute;inset:-2px;border:1px solid #8da071;border-radius:3px}
+.auto-knobs i.up{animation:reward-knob-up .75s ease-out}
+.auto-knobs i.down{animation:reward-knob-down .75s ease-out}
+@keyframes reward-knob-up{35%{transform:scale(1.32);box-shadow:0 0 0 5px #9fc24e66}}
+@keyframes reward-knob-down{35%{transform:scale(1.32);box-shadow:0 0 0 5px #d08a6366}}
+.nudge-size{padding:5px 8px;border-radius:7px;background:#eef2e3;font-variant-numeric:tabular-nums}
+.auto-empty{grid-column:1/-1;display:grid;place-content:center;min-height:260px;padding:28px;text-align:center}
+.auto-empty strong{font-size:18px;color:#27392d}
+.auto-empty p{max-width:42ch;margin:8px auto 0!important}
+.reward-race-panel{min-width:0;padding:16px;background:#f0f3e7;border-radius:14px}
+.reward-race-panel h3{margin:0 0 10px;font-size:16px}
+.reward-race-panel .race{display:block;background:#f8faf2}
+.race text.axis-label{font-size:10px;font-weight:650;fill:#4d5f45}
+.race .reward{stroke:#5f8a3c;stroke-width:2.8}
+.race .told{stroke:#4e7592;stroke-width:2.3;stroke-dasharray:5 4}
+.k-reward{background:#5f8a3c}.k-told{background:#4e7592}
+.race-explain{display:grid;gap:6px;margin-top:10px}
+.race-explain p{display:block;margin:0!important;font-size:12px!important;line-height:1.45!important;color:#4d5f45!important}
+.race-explain p strong{color:#27392d}
+.race-explain i{display:inline-block;width:16px;height:3px;margin-right:7px;border-radius:2px;vertical-align:3px}
+.auto-tally{display:flex;align-items:center;gap:14px;min-height:34px;padding:6px 2px}
+.auto-tally>strong{flex:none;font-size:13px;font-variant-numeric:tabular-nums}
+.auto-tally .reward-strip{flex:1;margin:0}
+.reward-learned{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:18px 22px;border-radius:14px;background:#eef2e3}
+.reward-learned h3{margin:0 0 6px;font-size:18px}
+.reward-learned p{max-width:72ch;margin:4px 0!important;font-size:13px!important;line-height:1.55!important;color:#4d5f45!important}
+.reward-learned .plain-score strong{color:#2f4a26}
+.reward-learned>.mini-grid{flex:none;margin:0}
+.reward-use-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.reward-use-grid article{display:flex;min-width:0;flex-direction:column;padding:16px;background:#f0f3e7;border:1px solid #e0e6d5;border-radius:12px}
+.reward-use-grid h3{margin:0 0 8px;font-size:16px;line-height:1.25}
+.reward-use-grid p{margin:0!important;font-size:13px!important;line-height:1.6!important;color:#4d5f45!important}
+.reward-use-grid a{display:flex;align-items:center;align-self:flex-start;min-height:44px;margin-top:auto;padding-top:12px;font-size:13px;font-weight:650}
+@media(max-width:1050px){.reward-auto-layout{grid-template-columns:1fr}.reward-use-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.reward-auto-chapter{padding:36px 0}.reward-secret{align-items:flex-start}.reward-auto-stage{grid-template-columns:repeat(2,minmax(0,1fr))}.reward-auto-stage .auto-step{min-height:225px;border-bottom:1px solid #dce2d2}.reward-auto-stage .auto-step:nth-child(2){border-right:0}.reward-auto-stage .auto-step:nth-child(3),.reward-auto-stage .auto-step:nth-child(4){border-bottom:0}.reward-use-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.auto-tally{align-items:flex-start;flex-direction:column;gap:7px}}
+@media(max-width:560px){#panel-thumbs button{min-height:44px}#panel-thumbs .draw-presets button{min-width:44px}.reward-secret{padding:16px;gap:14px}.reward-secret figure{flex-direction:column}.reward-secret figcaption{text-align:center}.reward-auto-dock .auto-controls .lesson-primary{flex:1 1 calc(50% - 4px);min-width:0}.reward-auto-dock .auto-controls>.lesson-secondary{flex:1 1 calc(50% - 4px)}.reward-auto-dock .speed{flex:1 1 100%;margin-left:0}.reward-auto-dock .speed button{flex:1;min-height:44px}.reward-auto-stage{grid-template-columns:1fr}.reward-auto-stage .auto-step{display:none;min-height:250px;border:0}.reward-auto-stage[data-phase=pattern] .pattern-step,.reward-auto-stage[data-phase=guess] .guess-step,.reward-auto-stage[data-phase=judge] .judge-step,.reward-auto-stage[data-phase=update] .update-step{display:flex}.reward-race-panel{padding:12px}.reward-learned{padding:16px}.reward-use-grid{grid-template-columns:1fr}}
+@media(max-width:380px){.reward-secret{flex-direction:column}.reward-secret figure{align-self:center;flex-direction:row}.reward-auto-stage .mini-grid.big{grid-template-columns:repeat(4,13px)}.reward-auto-stage .mini-grid.big i{width:13px;height:13px}}
+@media(prefers-reduced-motion:reduce){.reward-auto-stage .guess-step,.reward-auto-stage .judge-step,.reward-auto-stage .update-step,.auto-knobs i{transition:none}.judge-step.is-shown .judge-thumb,.auto-knobs i.up,.auto-knobs i.down{animation:none}}

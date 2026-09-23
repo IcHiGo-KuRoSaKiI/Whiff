@@ -66,6 +66,38 @@ export function learnFromReward(policy: Policy, input: number[], guess: 0 | 1, r
   };
 }
 
+
+export type NudgeSize = 'tiny' | 'medium' | 'big';
+
+/** Everything the auto-play needs to show for one judged guess, captured before the policy changes. */
+export interface JudgedRewardStep {
+  input: number[];
+  truth: 0 | 1;
+  guess: 0 | 1;
+  roll: number;
+  confidence: number;
+  certainty: number;
+  right: boolean;
+  reward: 1 | -1;
+  nudge: number;
+  nudgeSize: NudgeSize;
+  update: RewardStep;
+}
+
+/** Rolls, judges, and records one reward-learning step without mutating the policy. */
+export function recordJudgedStep(policy: Policy, input: number[], truth: 0 | 1, rng: () => number): JudgedRewardStep {
+  const rolled = rollGuess(policy, input, rng);
+  const right = rolled.guess === truth;
+  const reward = right ? 1 : -1;
+  const update = learnFromReward(policy, input, rolled.guess, reward);
+  const certainty = rolled.guess ? rolled.confidence : 1 - rolled.confidence;
+  const relativeNudge = Math.abs(update.biasDelta) / policy.rate;
+  const nudgeSize: NudgeSize = relativeNudge <= 0.2 ? 'tiny' : relativeNudge >= 0.65 ? 'big' : 'medium';
+  return {
+    input: [...input], truth, guess: rolled.guess, roll: rolled.roll, confidence: rolled.confidence,
+    certainty, right, reward, nudge: Math.abs(update.biasDelta), nudgeSize, update,
+  };
+}
 /**
  * One thumb for a whole batch of guesses: 👍 only if every guess in the
  * batch was right, otherwise 👎, and that single thumb is applied to every
