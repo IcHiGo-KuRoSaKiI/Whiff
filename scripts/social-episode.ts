@@ -17,6 +17,8 @@ import type { TerrainBlock } from '../src/simulation/terrain';
 
 export const ENERGY_COST = 0.04;
 export const SHAPE = 1.5;
+/** Stage (c) tuning: more and longer scarce-food worlds, where contesting a dish could pay. Environment only. */
+const SCARCE_LONG = process.env.WHIFF_SCARCE_LONG === '1';
 
 function rngFrom(seed: number) {
   let a = seed >>> 0;
@@ -36,10 +38,10 @@ export interface SocialResult {
 
 export function runSocialEpisode(params: ArrayLike<number>, seed: number, level = 1, opts: { seconds?: number; terrain?: boolean; stats?: boolean } = {}): SocialResult {
   const r = rngFrom(seed * 7919 + 101);
-  const seconds = opts.seconds ?? 60;
   const flies = 3 + Math.floor(r() * 4);
   const withTerrain = opts.terrain ?? r() < 1 - 0.5 * level;
-  const scarce = !withTerrain && r() < 0.5;
+  const scarce = !withTerrain && r() < (SCARCE_LONG ? 0.8 : 0.5);
+  const seconds = opts.seconds ?? (SCARCE_LONG && scarce ? 90 : 60);
   let mesa: TerrainBlock | null = null;
   if (withTerrain) {
     const a = r() * Math.PI * 2, d = 6 + r() * 5;

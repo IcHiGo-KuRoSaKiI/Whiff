@@ -80,7 +80,7 @@ if (!isMainThread) {
     const t0 = Date.now();
     const seeds = Array.from({ length: EPISODES }, () => Math.floor(rand() * 800_000));
     // Curriculum (stage 5): level climbs 0→1 over the first 60 generations. Validation always runs at level 1.
-    const level = Math.min(1, (gen - 1) / 60);
+    const level = Math.min(1, Number(process.env.WHIFF_LEVEL_START ?? 0) + (gen - 1) / 60);
     const noise = Array.from({ length: POP_PAIRS }, () => { const e = new Float64Array(PARAM_COUNT); for (let k = FIRST; k < PARAM_COUNT; k++) e[k] = gauss(); return e; });
     const jobs: Job[] = [];
     noise.forEach((eps, k) => {
