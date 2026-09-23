@@ -342,7 +342,8 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
       { key: 'reward', name: 'green', cls: 'reward', values: movingAverage(pts.map((p) => p.reward), 5) },
     ];
     const finished = !!race && race.trials >= 3000 && !run;
-    const winner = finished ? series.reduce((best, item) => (item.values.at(-1) ?? 0) > (best.values.at(-1) ?? 0) ? item : best) : null;
+    // The thumbs learner is the star of this race, so it's the line that gets the finish dot.
+    const winner = finished ? series.find((item) => item.key === 'reward')! : null;
     const winnerPoint = winner && pts.length ? `<circle class="winner-dot ${winner.cls}" cx="${x(pts.at(-1)!.t)}" cy="${y(Math.max(0.4, winner.values.at(-1)!))}" r="5"/>` : '';
     svg.innerHTML = `${[0.5, 0.75, 1].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 7}" y="${y(v) + 3}" text-anchor="end">${v * 100}%</text>`).join('')}
       <text class="axis-label" transform="translate(13 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">how often it’s right</text>
@@ -351,7 +352,11 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
       ${pts.length > 1 ? `${series.map((item) => `<polyline class="${item.cls}${winner?.key === item.key ? ' winner' : ''}" points="${line(item.values)}"/>`).join('')}${winnerPoint}` : `<text x="${(L + W) / 2}" y="${H / 2}" text-anchor="middle" class="empty">Play or skip ahead</text>`}`;
     const winnerNote = $<HTMLElement>('race-winner');
     winnerNote.hidden = !winner;
-    winnerNote.textContent = winner ? `Highest at the finish: ${winner.name}, ${pct(winner.values.at(-1) ?? 0)} right.` : '';
+    const end = (key: string) => series.find((item) => item.key === key)!.values.at(-1) ?? 0;
+    const stuck = BLAME_SEEDS.filter((_, i) => end(`blame-${i}`) < 0.6).length;
+    winnerNote.textContent = winner
+      ? `Thumbs only (green): ${pct(end('reward'))} right. The one that's told the answer (blue): ${pct(end('told'))}. One thumb per five guesses: ${stuck} of ${BLAME_SEEDS.length} stuck near a coin flip.`
+      : '';
   }
 
   function drawBlameDemo() {
