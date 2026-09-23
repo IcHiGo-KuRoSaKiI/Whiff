@@ -68,12 +68,20 @@ class Circuit {
   readonly da1: number;
   valueScale = new Float32Array(2); // [approach, avoid] read-out gains
 
-  constructor(w: MbWiring) {
-    this.nGlom = w.glomeruli.length; this.nPn = w.nPn; this.nKc = w.nKc; this.nMbon = w.nMbon;
+  constructor(w: MbWiring, kcFraction = 1) {
+    const kept = kcFraction < 1 ? keptKcIndices(w.nKc, kcFraction) : null;
+    this.nGlom = w.glomeruli.length; this.nPn = w.nPn; this.nKc = kept?.length ?? w.nKc; this.nMbon = w.nMbon;
     [this.ornG, this.ornP, this.ornW] = split(w.ornPn);
-    [this.pnKcP, this.pnKcK, this.pnKcW] = split(w.pnKc);
+    let pnKc = w.pnKc, kcMbon = w.kcMbon;
+    if (kept) {
+      const remap = new Int32Array(w.nKc); remap.fill(-1);
+      kept.forEach((oldKc, newKc) => { remap[oldKc] = newKc; });
+      pnKc = subsetKcEdges(w.pnKc, remap, 1);
+      kcMbon = subsetKcEdges(w.kcMbon, remap, 0);
+    }
+    [this.pnKcP, this.pnKcK, this.pnKcW] = split(pnKc);
     let km: Float32Array;
-    [this.kmK, this.kmM, km] = split(w.kcMbon);
+    [this.kmK, this.kmM, km] = split(kcMbon);
     normalisePerPost(this.ornP, this.ornW, this.nPn);
     normalisePerPost(this.pnKcK, this.pnKcW, this.nKc);
     // Each output neuron's synapses are scaled so its naive drive is comparable across MBONs.
@@ -81,9 +89,11 @@ class Circuit {
     this.kmW0 = km;
     [this.pnOut, this.pnOutStart] = byPre(this.pnKcP, this.nPn);
     [this.kcOut, this.kcOutStart] = byPre(this.kmK, this.nKc);
-    const meanIn = mean(w.kcApl), meanOut = mean(w.aplKc);
-    this.aplIn = Float32Array.from(w.kcApl, (v) => v / (meanIn * w.nKc));
-    this.aplOut = Float32Array.from(w.aplKc, (v) => v / meanOut);
+    const kcApl = kept ? kept.map((k) => w.kcApl[k]) : w.kcApl;
+    const aplKc = kept ? kept.map((k) => w.aplKc[k]) : w.aplKc;
+    const meanIn = mean(kcApl), meanOut = mean(aplKc);
+    this.aplIn = Float32Array.from(kcApl, (v) => v / (meanIn * this.nKc));
+    this.aplOut = Float32Array.from(aplKc, (v) => v / meanOut);
     this.sign = Float32Array.from(w.mbons, (m) => m.sign);
     this.teacherIsPam = Uint8Array.from(w.mbons, (m) => (m.sign < 0 ? 1 : 0));
     this.aGlom = this.glomMask(w.glomeruli, ODOR_A_GLOMERULI);
@@ -118,6 +128,26 @@ function split(flat: number[]): [Int32Array, Int32Array, Float32Array] {
   return [a, b, w];
 }
 
+function keptKcIndices(nKc: number, fraction: number): number[] {
+  const kept: number[] = [];
+  for (let k = 0; k < nKc; k++) {
+    if (Math.floor(k * fraction) !== Math.floor((k - 1) * fraction)) kept.push(k);
+  }
+  if (kept.length === 0 && nKc > 0) kept.push(0);
+  return kept;
+}
+
+function subsetKcEdges(flat: number[], remap: Int32Array, kcOffset: 0 | 1): number[] {
+  const subset: number[] = [];
+  for (let i = 0; i < flat.length; i += 3) {
+    const kc = remap[flat[i + kcOffset]];
+    if (kc < 0) continue;
+    if (kcOffset === 0) subset.push(kc, flat[i + 1], flat[i + 2]);
+    else subset.push(flat[i], kc, flat[i + 2]);
+  }
+  return subset;
+}
+
 /** Scale weights so every post-synaptic neuron's inputs sum to 1 (a weighted average). */
 function normalisePerPost(post: Int32Array, w: Float32Array, nPost: number) {
   const total = new Float32Array(nPost);
@@ -127,15 +157,17 @@ function normalisePerPost(post: Int32Array, w: Float32Array, nPost: number) {
 
 function mean(v: number[]) { return v.reduce((s, x) => s + x, 0) / v.length; }
 
-const circuits = new WeakMap<MbWiring, Circuit>();
-function circuitFor(w: MbWiring): Circuit {
-  let c = circuits.get(w);
+const circuits = new WeakMap<MbWiring, Map<number, Circuit>>();
+function circuitFor(w: MbWiring, kcFraction: number): Circuit {
+  let variants = circuits.get(w);
+  if (!variants) { variants = new Map(); circuits.set(w, variants); }
+  let c = variants.get(kcFraction);
   if (!c) {
-    c = new Circuit(w);
-    circuits.set(w, c);
+    c = new Circuit(w, kcFraction);
+    variants.set(kcFraction, c);
     // Calibrate the value read-out once so a fully learned reference odour reads about ±1.
     // Each valence gets its own gain, so fully weakening one side reads ±1.
-    const probe = new MushroomBody(w);
+    const probe = new MushroomBody(w, kcFraction);
     const drive = [0, 0];
     for (const [a, b] of [[1, 0], [0, 1]]) {
       probe.run(probe.encode(a, b, 0));
@@ -158,8 +190,9 @@ export class MushroomBody {
   private active = 0;
   private lastValue = 0;
 
-  constructor(wiring: MbWiring) {
-    this.c = circuitFor(wiring);
+  constructor(wiring: MbWiring, kcFraction = 1) {
+    const fraction = Number.isFinite(kcFraction) ? Math.max(0, Math.min(1, kcFraction)) : 1;
+    this.c = circuitFor(wiring, fraction);
     this.glom = new Float32Array(this.c.nGlom);
     this.pn = new Float32Array(this.c.nPn);
     this.kc = new Float32Array(this.c.nKc);

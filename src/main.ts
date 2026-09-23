@@ -69,8 +69,14 @@ const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(
 let world:FlyWorld|null=null;
 try{world=new FlyWorld($('world'));}catch(error){$('webgl-failure').hidden=false;console.error('WebGL initialization failed',error);}
 // The wiring (~120 KB gzipped) loads after the page is up.
-const { createLab } = await import('./simulation/engine');
-const lab:WhiffLab=createLab(42,{flies:3,regrow:true});
+const { createLab, benchmarkBrain, pickBrainTier } = await import('./simulation/engine');
+const msPerPass=benchmarkBrain();
+const tier=pickBrainTier(msPerPass,matchMedia('(max-width: 760px), (pointer: coarse)').matches);
+const lab:WhiffLab=createLab(42,{flies:3,regrow:true,brain:{kcFraction:tier.kcFraction,hz:tier.hz},maxFlies:tier.maxFlies});
+if(tier.name!=='full'){
+  const kept=lab.circuit().kc.length.toLocaleString('en-US');
+  document.querySelector('.panel-description')!.append(` ${tier.name==='lite'?'Lite':'Minimal'} mode: this fly runs ${kept} of its 2,597 Kenyon cells; everything else is the full circuit.`);
+}
 const inspector=new BrainInspector($<HTMLCanvasElement>('brain'),$('neuron-detail'));
 let running=!matchMedia('(prefers-reduced-motion: reduce)').matches,speed=1,showPlumes=false,conditioning=false;
 let learningPage=false;
@@ -158,7 +164,7 @@ $('guide').onclick=()=>showDialog(`<h2>Try this.</h2><ol class="walkthrough"><li
 document.querySelector('.close-dialog')!.addEventListener('click',()=>$<HTMLDialogElement>('info-dialog').close());
 $('info-dialog').addEventListener('click',e=>{if(e.target===$('info-dialog'))$<HTMLDialogElement>('info-dialog').close();});
 // Read-only inspection hook for browser verification; no hidden policy inputs.
-Object.assign(window,{flyLab:{snapshot:()=>lab.snapshot(),evaluate:()=>lab.evaluate(),addFly:()=>{const id=lab.addFly();update(lab.snapshot());return id;},
+Object.assign(window,{flyLab:{tier,snapshot:()=>lab.snapshot(),evaluate:()=>lab.evaluate(),addFly:()=>{const id=lab.addFly();update(lab.snapshot());return id;},
   // Verification only: cost of n simulation steps (brains + physics, no rendering), in ms.
   bench:(n=60)=>{const t=performance.now();for(let i=0;i<n;i++)lab.advance(1/60);return performance.now()-t;},drawCalls:()=>world?.drawCalls()??0}});
 
@@ -220,7 +226,7 @@ function updateRoster(s:Snapshot){
   if(key===rosterKey)return;rosterKey=key;
   $('roster').innerHTML=s.flies.map(f=>`<button class="fly-chip${f.id===s.selectedFly?' selected':''}" data-fly="${f.id}" aria-pressed="${f.id===s.selectedFly}" style="--fly:${f.color}"><i></i><span>${f.name}</span><small>${f.behavior==='feeding'?'eating':f.behavior==='tasting'?'tasting':f.airborne?'flying':'walking'} · ${f.meals}</small></button>`).join('');
   $('roster').querySelectorAll<HTMLButtonElement>('[data-fly]').forEach(b=>b.onclick=()=>chooseFly(b.dataset.fly!));
-  $('add-fly').toggleAttribute('disabled',s.flies.length>=12);$('remove-fly').toggleAttribute('disabled',s.flies.length<=1);
+  $('add-fly').toggleAttribute('disabled',s.flies.length>=tier.maxFlies);$('remove-fly').toggleAttribute('disabled',s.flies.length<=1);
 }
 function chooseFly(id:string){lab.selectFly(id);invalidateProbe();world?.clearTrail();update(lab.snapshot());}
 $('add-fly').onclick=()=>{const id=lab.addFly();if(id){const f=lab.snapshot().flies.find(f=>f.id===id)!;notify(`${f.name} joined. Fresh brain, knows nothing.`);}update(lab.snapshot());};

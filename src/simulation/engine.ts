@@ -65,7 +65,6 @@ const SENSOR_NOISE = 0.01;
 const INITIAL_FOOD_PORTIONS = 6;
 const FEEDING_DURATION = 1.6; // eating a bite takes time
 const TASTING_DURATION = 0.45;
-const BRAIN_DT = 0.1; // brains tick at 10 Hz
 const HUNGER_RATE = 0.01; // per second
 const BITE_SATIATION = 0.25;
 const REGROW_INTERVAL = 20;
@@ -112,6 +111,7 @@ export interface CircuitView {
   mbonSign: number[]; mbonTypes: string[]; obs: Float32Array;
 }
 export type WhiffLab = LabEngine & { advance(dt: number): void; circuit(): CircuitView };
+export type BrainTier = { name: 'full' | 'lite' | 'minimal'; kcFraction: number; hz: number; maxFlies: number };
 const DEFAULT_POLICY = (policyJson as { params: number[] }).params;
 
 function itemOdorOf(kind: WorldItemKind): Odor | null {
@@ -161,6 +161,9 @@ class Lab implements LabEngine {
   private readonly rng: () => number;
   private readonly policy: MovementPolicy;
   private readonly regrow: boolean;
+  private readonly kcFraction: number;
+  private readonly brainDt: number;
+  private readonly maxFlies: number;
   private sources: Source[] = [
     { id: 'A', x: -8, z: -4, foodPortions: INITIAL_FOOD_PORTIONS },
     { id: 'B', x: 8, z: 4, foodPortions: INITIAL_FOOD_PORTIONS },
@@ -184,7 +187,14 @@ class Lab implements LabEngine {
     this.rng = makeRng(seed >>> 0);
     this.policy = new MovementPolicy(opts.policy ?? DEFAULT_POLICY);
     this.regrow = !!opts.regrow;
-    const n = clamp(Math.floor(opts.flies ?? 1), 1, MAX_FLIES);
+    const requestedFraction = opts.brain?.kcFraction ?? 1;
+    const requestedHz = opts.brain?.hz ?? 10;
+    const requestedMaxFlies = opts.maxFlies ?? MAX_FLIES;
+    this.kcFraction = clamp(Number.isFinite(requestedFraction) ? requestedFraction : 1, 0.25, 1);
+    const brainHz = clamp(Number.isFinite(requestedHz) ? requestedHz : 10, 4, 10);
+    this.brainDt = 1 / brainHz;
+    this.maxFlies = clamp(Math.floor(Number.isFinite(requestedMaxFlies) ? requestedMaxFlies : MAX_FLIES), 1, MAX_FLIES);
+    const n = clamp(Math.floor(opts.flies ?? 1), 1, this.maxFlies);
     for (let i = 0; i < n; i++) this.addFly();
     this.selected = this.flies[0].id;
     this.lastEvent = 'Simulation ready.';
@@ -194,8 +204,8 @@ class Lab implements LabEngine {
   // Flies
   // -------------------------------------------------------------------------
   addFly(): string | null {
-    if (this.flies.length >= MAX_FLIES) {
-      this.lastEvent = `That's the max: ${MAX_FLIES} flies.`;
+    if (this.flies.length >= this.maxFlies) {
+      this.lastEvent = `That's the max: ${this.maxFlies} flies.`;
       return null;
     }
     const used = new Set(this.flies.map((f) => f.slot));
@@ -205,7 +215,7 @@ class Lab implements LabEngine {
     const fly: Fly = {
       id: `fly-${this.nextFlyId++}`, slot, name, color,
       body: { x: 0, y: 0, z: 0, heading: 0, speed: 0, vy: 0, airborne: false, airtime: 0 },
-      mb: new MushroomBody(WIRING),
+      mb: new MushroomBody(WIRING, this.kcFraction),
       action: [0, 0, 0, 0],
       obs: new Float32Array(OBS_SIZE),
       brainClock: 0, prevValue: 0,
@@ -370,8 +380,8 @@ class Lab implements LabEngine {
 
   private brainTick(fly: Fly): void {
     if (this.learning) {
-      fly.mb.recover(BRAIN_DT);
-      fly.learnedClock += BRAIN_DT;
+      fly.mb.recover(this.brainDt);
+      fly.learnedClock += this.brainDt;
       if (fly.learnedClock >= 1) this.refreshLearned(fly);
     }
     this.sense(fly);
@@ -543,7 +553,7 @@ class Lab implements LabEngine {
         fly.body.speed = 0;
         fly.stopRemaining = Math.max(0, fly.stopRemaining - clampedDt);
         fly.brainClock -= clampedDt;
-        if (fly.brainClock <= 0) { this.sense(fly); this.feel(fly); fly.brainClock += BRAIN_DT; }
+        if (fly.brainClock <= 0) { this.sense(fly); this.feel(fly); fly.brainClock += this.brainDt; }
         if (fly.stopRemaining <= 0) {
           fly.behavior = 'exploring';
           fly.stopTotal = 0;
@@ -557,8 +567,8 @@ class Lab implements LabEngine {
       fly.brainClock -= clampedDt;
       if (fly.brainClock <= 0) {
         this.brainTick(fly);
-        fly.brainClock += BRAIN_DT;
-        if (fly.brainClock <= 0) fly.brainClock = BRAIN_DT;
+        fly.brainClock += this.brainDt;
+        if (fly.brainClock <= 0) fly.brainClock = this.brainDt;
       }
       fly.energy += stepBody(fly.body, fly.action, clampedDt) * clampedDt;
       const before = fly.body.heading;
@@ -828,7 +838,7 @@ class Lab implements LabEngine {
     const seeds = [101, 202, 303, 404, 505];
     const trialsPerSeed = 40;
     const fly = this.fly;
-    const naive = new MushroomBody(WIRING);
+    const naive = new MushroomBody(WIRING, this.kcFraction);
     const correctChoice: 0 | 1 = this.rewardOdor === 'A' ? 0 : 1;
     let trained = 0, baseline = 0, total = 0;
     for (const seedValue of seeds) {
@@ -856,6 +866,28 @@ class Lab implements LabEngine {
 }
 
 export type { Lab };
+
+/** Mean wall-clock cost of one full-circuit mushroom-body pass. */
+export function benchmarkBrain(): number {
+  const brain = new MushroomBody(WIRING);
+  const stimuli = Array.from({ length: 45 }, (_, i) => [
+    0.2 + ((i * 17) % 37) / 37,
+    0.1 + ((i * 11) % 29) / 37,
+    ((i * 7) % 13) / 20,
+  ] as const);
+  for (let i = 0; i < 5; i++) brain.probe(...stimuli[i]);
+  const start = performance.now();
+  for (let i = 5; i < 45; i++) brain.probe(...stimuli[i]);
+  return (performance.now() - start) / 40;
+}
+
+export function pickBrainTier(msPerPass: number, isPhone: boolean): BrainTier {
+  if (msPerPass <= 0.2 && !isPhone) return { name: 'full', kcFraction: 1, hz: 10, maxFlies: 12 };
+  if (msPerPass <= 0.2) return { name: 'lite', kcFraction: 0.6, hz: 10, maxFlies: 12 };
+  if (msPerPass <= 0.5) return { name: 'lite', kcFraction: 0.6, hz: 8, maxFlies: 10 };
+  return { name: 'minimal', kcFraction: 0.35, hz: 5, maxFlies: 8 };
+}
+
 export function createLab(seed?: number, opts?: LabOptions & { policy?: ArrayLike<number> }): WhiffLab {
   return new Lab(seed ?? Math.floor(Math.random() * 1_000_000), opts);
 }

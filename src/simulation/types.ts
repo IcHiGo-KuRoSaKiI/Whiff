@@ -72,10 +72,14 @@ export interface Evaluation {
   seeds: number; description: string;
 }
 export interface LabOptions {
-  /** Number of flies to start with (default 1, max 12). */
+  /** Number of flies to start with (default 1, capped by maxFlies). */
   flies?: number;
   /** Dishes slowly regrow one portion every 20 s (default off). */
   regrow?: boolean;
+  /** Per-device mushroom-body size and tick rate (defaults to the full circuit at 10 Hz). */
+  brain?: { kcFraction?: number; hz?: number };
+  /** Maximum flies allowed in this lab (default 12, clamped to 1..12). */
+  maxFlies?: number;
 }
 export interface LabEngine {
   step(dt: number): Snapshot;
@@ -102,7 +106,7 @@ export interface LabEngine {
    * restored uid, or null if refused (no state changes).
    */
   restoreItem(item: WorldItem): string | null;
-  /** Adds a fly with a fresh, naive brain. Returns its id, or null at the 12-fly cap. */
+  /** Adds a fly with a fresh, naive brain. Returns its id, or null at this lab's fly cap. */
   addFly(): string | null;
   /** Removes a fly (never the last one). Frees any dish it was eating from. */
   removeFly(id: string): boolean;

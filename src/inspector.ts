@@ -24,7 +24,8 @@ export class BrainInspector {
     const c=this.ctx;c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,h);
     this.zones=[];
     c.font='9px "DM Sans",sans-serif';c.textAlign='left';c.fillStyle=colors.ink;
-    const heads:[number,string][]=[[4,'SMELL'],[46,'53 TYPES'],[92,'139 PN'],[146,'2,597 KC'],[258,'48 MBON']];
+    const kcCount=circuit?.kc.length??2597,kcLabel=kcCount.toLocaleString('en-US');
+    const heads:[number,string][]=[[4,'SMELL'],[46,'53 TYPES'],[92,'139 PN'],[146,`${kcLabel} KC`],[258,'48 MBON']];
     heads.forEach(([x,t])=>c.fillText(t,x,12));
     // Smell: A, B and fly smell (cVA) at each antenna.
     const crowd=s.sensors.crowd??[0,0];
@@ -50,7 +51,7 @@ export class BrainInspector {
       c.fillStyle=v>.01?colors.green:'#d7ddcf';c.globalAlpha=v>.01?.35+.65*v:1;c.fillRect(x,y,4.6,4.6);c.globalAlpha=1;
     }
     this.zones.push({x:90,y:18,w:44,h:122,text:()=>`${Array.from(circuit.pn).filter(v=>v>.01).length} of 139 projection neurons active. They carry each receptor type up to the mushroom body.`});
-    // 2,597 Kenyon cells, 52 across.
+    // Kenyon cells, 52 across.
     let active=0;
     c.fillStyle='#e1e6d8';c.fillRect(146,20,104,102);
     for(let k=0;k<circuit.kc.length;k++){
@@ -58,7 +59,7 @@ export class BrainInspector {
       c.fillStyle=colors.kc;c.globalAlpha=.45+.55*Math.min(1,v*3);c.fillRect(146+(k%52)*2,20+Math.floor(k/52)*2,2,2);
     }
     c.globalAlpha=1;c.fillStyle=colors.ink;c.fillText(`${(active/circuit.kc.length*100).toFixed(1)}% firing`,146,134);
-    this.zones.push({x:144,y:18,w:108,h:120,text:()=>`${active} of 2,597 Kenyon cells firing. Each smell lights a small, sparse set; the single APL neuron keeps it that way. Learning lives in their synapses onto the output neurons.`});
+    this.zones.push({x:144,y:18,w:108,h:120,text:()=>`${active} of ${kcLabel} Kenyon cells firing. Each smell lights a small, sparse set; the single APL neuron keeps it that way. Learning lives in their synapses onto the output neurons.`});
     // 48 output neurons: approach (PPL1-taught) vs avoid (PAM-taught).
     const peak=Math.max(1e-6,...circuit.mbon);
     let ai=0,vi=0;
