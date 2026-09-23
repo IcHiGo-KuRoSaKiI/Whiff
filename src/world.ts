@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { Snapshot, Odor } from './simulation/types';
+import type { Snapshot, Odor, WorldItem, WorldItemKind } from './simulation/types';
 
 const groundY = 0.03;
 function mat(color: number, roughness = .75) { return new THREE.MeshStandardMaterial({ color, roughness }); }
@@ -38,7 +38,12 @@ export class FlyWorld {
   private resize: ResizeObserver;
   private snapshot: Snapshot | null = null;
   private raycaster = new THREE.Raycaster();
-  private placement: Odor | null = null;
+  private placement: Odor | WorldItemKind | 'remove' | null = null;
+  private itemViews=new Map<string,{group:THREE.Group;food:THREE.Mesh[];plume:THREE.Mesh|null;label:HTMLElement}>();
+  private itemLabels:HTMLElement;
+  private showPlumes=false;
+  public onDrop:((kind:WorldItemKind,x:number,z:number)=>void)|null=null;
+  public onRemove:((uid:string)=>void)|null=null;
   public onPlace: ((id: Odor, x: number, z: number) => void) | null = null;
 
   constructor(private host: HTMLElement) {
@@ -49,6 +54,7 @@ export class FlyWorld {
     this.renderer.domElement.setAttribute('aria-label', 'Interactive three-dimensional fly arena. Drag to orbit, scroll to zoom.');
     this.renderer.domElement.setAttribute('role', 'img');
     host.prepend(this.renderer.domElement);
+    this.itemLabels=document.createElement('div');this.itemLabels.className='item-labels';host.append(this.itemLabels);
     this.scene.background = new THREE.Color('#d9e1cf'); this.scene.fog = new THREE.Fog('#d9e1cf', 34, 65);
     this.camera.position.set(18, 22, 22);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -94,6 +100,8 @@ export class FlyWorld {
     this.trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf4f5d9, transparent: true, opacity: .7 })); this.scene.add(this.trail);
     this.resize = new ResizeObserver(() => this.fit()); this.resize.observe(host); this.fit();
     this.renderer.domElement.addEventListener('pointerup', (e) => this.place(e));
+    this.renderer.domElement.addEventListener('dragover',e=>{if(this.placement)e.preventDefault();});
+    this.renderer.domElement.addEventListener('drop',e=>{e.preventDefault();this.place(e);});
   }
 
   private createGarden() {
@@ -146,12 +154,14 @@ export class FlyWorld {
   }
   private fit() {
     const w=this.host.clientWidth,h=this.host.clientHeight;
+    if(!w||!h)return;
     this.renderer.setSize(w,h); this.camera.aspect=w/h; this.camera.updateProjectionMatrix();
   }
   private segment(mesh: THREE.Mesh,a:THREE.Vector3,b:THREE.Vector3) {
     const d=new THREE.Vector3().subVectors(b,a); mesh.scale.y=d.length(); mesh.position.copy(a).add(b).multiplyScalar(.5); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());
   }
   update(s: Snapshot, realTime: number) {
+    this.syncItems(s.items);
     this.snapshot=s; this.fly.position.set(s.fly.x,groundY,s.fly.z); this.fly.rotation.y=s.fly.heading;
     const feeding=s.behavior==='feeding',tasting=s.behavior==='tasting',mouthActive=feeding||tasting;
     this.proboscis.visible=mouthActive;
@@ -191,18 +201,54 @@ export class FlyWorld {
     if(feedLabel){feedLabel.hidden=!mouthActive;if(mouthActive){const v=new THREE.Vector3(s.fly.x,1.3,s.fly.z).project(this.camera);feedLabel.style.left=`${(v.x*.5+.5)*this.host.clientWidth}px`;feedLabel.style.top=`${(-v.y*.5+.5)*this.host.clientHeight}px`;feedLabel.textContent=feeding?`Feeding · ${Math.round(s.feedingProgress*100)}%`:'Tasting';}}
     void realTime;
   }
-  setPlumes(enabled:boolean){this.plumes.forEach(p=>p.visible=enabled);}
+  setPlumes(enabled:boolean){this.showPlumes=enabled;this.plumes.forEach(p=>p.visible=enabled);this.itemViews.forEach(v=>{if(v.plume)v.plume.visible=enabled;});}
   setTrace(enabled:boolean){this.trace=enabled;}
   follow(){this.following=true;this.top=false;}
   overview(){this.following=false;this.top=false;this.camera.position.set(18,22,22);this.controls.target.set(0,0,0);}
   topView(){this.following=false;this.top=true;this.camera.position.set(.01,28,.01);this.controls.target.set(0,0,0);}
   clearTrail(){this.trailPoints=[];this.trail.geometry.dispose();this.trail.geometry=new THREE.BufferGeometry();}
   placeSource(id:Odor|null){this.placement=id;this.controls.enabled=id===null;this.renderer.domElement.style.cursor=id?'crosshair':'grab';}
-  private place(e:PointerEvent){
+  placeItem(kind:WorldItemKind|'remove'){this.placement=kind;this.controls.enabled=false;this.renderer.domElement.style.cursor='crosshair';}
+  private place(e:PointerEvent|DragEvent){
     if(!this.placement)return; const rect=this.renderer.domElement.getBoundingClientRect();
     this.raycaster.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),this.camera);
     const p=new THREE.Vector3(); if(this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),-.1),p)){
-      this.onPlace?.(this.placement,THREE.MathUtils.clamp(p.x,-7,7),THREE.MathUtils.clamp(p.z,-7,7));this.placeSource(null);
+      if(this.placement==='remove'){
+        const nearest=this.snapshot?.items.filter(it=>Math.hypot(it.x-p.x,it.z-p.z)<1).sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z))[0];
+        if(nearest){this.onRemove?.(nearest.uid);this.placeSource(null);}return;
+      }
+      // Ignore drops outside the arena instead of silently placing them at a wall.
+      if(Math.abs(p.x)>8||Math.abs(p.z)>8)return;
+      const x=THREE.MathUtils.clamp(p.x,-7,7),z=THREE.MathUtils.clamp(p.z,-7,7);
+      if(this.placement==='A'||this.placement==='B')this.onPlace?.(this.placement,x,z);
+      else this.onDrop?.(this.placement,x,z);
+      this.placeSource(null);
+    }
+  }
+  private syncItems(items:WorldItem[]){
+    const ids=new Set(items.map(it=>it.uid));
+    this.itemViews.forEach((view,id)=>{if(ids.has(id))return;this.scene.remove(view.group);view.group.traverse(object=>{if(object instanceof THREE.Mesh){object.geometry.dispose();const materials=Array.isArray(object.material)?object.material:[object.material];materials.forEach(m=>m.dispose());}});view.label.remove();this.itemViews.delete(id);});
+    for(const item of items){
+      let view=this.itemViews.get(item.uid);
+      if(!view){
+        const group=new THREE.Group(),food:THREE.Mesh[]=[];let plume:THREE.Mesh|null=null;
+        if(item.kind==='rock'){
+          const stone=new THREE.Mesh(new THREE.DodecahedronGeometry(.7,1),mat(0x78836c));stone.position.y=.35;stone.scale.y=.75;stone.rotation.set(.2,.4,.1);stone.castShadow=true;stone.receiveShadow=true;group.add(stone);
+        }else{
+          const foodKind=item.kind.startsWith('food');
+          const pad=new THREE.Mesh(new THREE.CylinderGeometry(foodKind?.57:.32,foodKind?.62:.38,.09,32),mat(foodKind?0xa8b58b:0xe0dac1));pad.position.y=.08;pad.receiveShadow=true;group.add(pad);
+          if(foodKind){for(let j=0;j<6;j++){const a=j*2.4;food.push(ellipsoid(group,mat(0xd9b976),[Math.cos(a)*.27,.22,Math.sin(a)*.27],[.17,.12,.14]));}}
+          else{const vial=new THREE.Mesh(new THREE.CylinderGeometry(.13,.18,.42,20),mat(0x9cac85));vial.position.y=.3;vial.castShadow=true;group.add(vial);ellipsoid(group,mat(0x586f49),[0,.55,0],[.18,.055,.18]);}
+          const index=item.kind.endsWith('a')?0:1;
+          plume=new THREE.Mesh(this.plumes[index].geometry.clone(),(this.plumes[index].material as THREE.ShaderMaterial).clone());plume.rotation.x=-Math.PI/2;plume.position.y=.064;plume.visible=this.showPlumes;group.add(plume);
+        }
+        const label=document.createElement('span');label.className='world-item-label';this.itemLabels.append(label);
+        view={group,food,plume,label};this.itemViews.set(item.uid,view);this.scene.add(group);
+      }
+      view.group.position.set(item.x,0,item.z);view.food.forEach((mesh,i)=>mesh.visible=i<item.foodPortions);
+      const pos=new THREE.Vector3(item.x,.95,item.z).project(this.camera);view.label.style.left=`${(pos.x*.5+.5)*this.host.clientWidth}px`;view.label.style.top=`${(-pos.y*.5+.5)*this.host.clientHeight}px`;
+      view.label.hidden=pos.z>1||pos.z< -1;
+      view.label.textContent=item.kind==='rock'?'Rock':`${item.kind.startsWith('food')?'Food':'Scent'} ${item.kind.endsWith('a')?'A':'B'}${item.kind.startsWith('food')?` · ${item.foodPortions}`:''}`;
     }
   }
 }

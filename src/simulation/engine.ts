@@ -21,6 +21,8 @@ import type {
   SensorInput,
   Snapshot,
   Source,
+  WorldItem,
+  WorldItemKind,
 } from './types.js';
 
 // ---------------------------------------------------------------------------
@@ -73,6 +75,14 @@ const SENSOR_NOISE = 0.01; // small stochastic jitter on raw concentration reads
 const INITIAL_FOOD_PORTIONS = 6; // each dish starts with this many portions
 const FEEDING_DURATION = 1.6; // seconds the fly stops (speed 0) after a rewarded, fed contact
 const TASTING_DURATION = 0.45; // seconds the fly stops (speed 0) after a bitter or empty contact
+
+// --- Placeable world items -------------------------------------------------
+const MAX_ITEMS = 16;
+const ITEM_BOUND = 7; // placed items are clamped to [-7,7], tighter than the world wall at WORLD_HALF
+const ITEM_MIN_SEPARATION = 1.5; // minimum distance between a rock/item and rocks/items/fly/base dishes
+const ROCK_RADIUS = 0.7;
+const FLY_RADIUS = 0.3;
+const ROCK_BLOCK_DISTANCE = ROCK_RADIUS + FLY_RADIUS; // physical collision distance, environment-side only
 
 /**
  * Fixed (non-learned) basis that expands the 4 raw sensory readings
@@ -157,12 +167,37 @@ function gaussianConcentration(px: number, pz: number, sx: number, sz: number): 
   return PLUME_PEAK * Math.exp(-d2 / (2 * PLUME_SIGMA * PLUME_SIGMA));
 }
 
-function concentrationAt(px: number, pz: number, sources: Source[], odor: Odor): number {
+function concentrationAt(px: number, pz: number, sources: Source[], items: WorldItem[], odor: Odor): number {
   let total = 0;
   for (const s of sources) {
     if (s.id === odor) total += gaussianConcentration(px, pz, s.x, s.z);
   }
+  for (const it of items) {
+    const itemOdor = itemOdorOf(it.kind);
+    if (itemOdor === odor) total += gaussianConcentration(px, pz, it.x, it.z);
+  }
   return total;
+}
+
+/** Maps a placeable item kind to the odour channel it contributes, or null
+ * for items (rocks) that contribute no scent at all. */
+function itemOdorOf(kind: WorldItemKind): Odor | null {
+  switch (kind) {
+    case 'food-a':
+    case 'scent-a':
+      return 'A';
+    case 'food-b':
+    case 'scent-b':
+      return 'B';
+    case 'rock':
+      return null;
+  }
+}
+
+/** True for item kinds that participate in contact/reward/depletion like a
+ * base dish. Scent-only items and rocks never do. */
+function itemIsFood(kind: WorldItemKind): boolean {
+  return kind === 'food-a' || kind === 'food-b';
 }
 
 /**
@@ -177,6 +212,7 @@ function sense(
   fz: number,
   heading: number,
   sources: Source[],
+  items: WorldItem[],
   rng: () => number,
 ): SensorInput {
   const fwdX = Math.sin(heading);
@@ -191,10 +227,10 @@ function sense(
 
   const jitter = () => 1 + (rng() - 0.5) * 2 * SENSOR_NOISE;
 
-  const leftA = Math.max(0, concentrationAt(leftX, leftZ, sources, 'A') * jitter());
-  const leftB = Math.max(0, concentrationAt(leftX, leftZ, sources, 'B') * jitter());
-  const rightA = Math.max(0, concentrationAt(rightPX, rightPZ, sources, 'A') * jitter());
-  const rightB = Math.max(0, concentrationAt(rightPX, rightPZ, sources, 'B') * jitter());
+  const leftA = Math.max(0, concentrationAt(leftX, leftZ, sources, items, 'A') * jitter());
+  const leftB = Math.max(0, concentrationAt(leftX, leftZ, sources, items, 'B') * jitter());
+  const rightA = Math.max(0, concentrationAt(rightPX, rightPZ, sources, items, 'A') * jitter());
+  const rightB = Math.max(0, concentrationAt(rightPX, rightPZ, sources, items, 'B') * jitter());
 
   return { left: [leftA, leftB], right: [rightA, rightB] };
 }
@@ -260,6 +296,8 @@ class Lab implements LabEngine {
   private rng: () => number;
 
   private sources: Source[] = defaultSources();
+  private items: WorldItem[] = [];
+  private nextItemUid = 1;
   private fly: FlyPose = { x: 0, z: 3, heading: 0, speed: BASE_SPEED };
   private weights: [number, number] = [0, 0];
   private time = 0;
@@ -318,7 +356,7 @@ class Lab implements LabEngine {
    * `snapshot()` can report the exact same reading that fed the brain
    * this tick instead of re-sampling (and re-consuming the RNG). */
   private currentSensors(): SensorInput {
-    this.lastSensors = sense(this.fly.x, this.fly.z, this.fly.heading, this.sources, this.rng);
+    this.lastSensors = sense(this.fly.x, this.fly.z, this.fly.heading, this.sources, this.items, this.rng);
     return this.lastSensors;
   }
 
@@ -368,6 +406,47 @@ class Lab implements LabEngine {
   }
 
   /**
+   * Physical obstacle response for rocks: pure environment-side collision
+   * geometry, never fed to sensing or the steering policy (rocks carry no
+   * odour and are absent from SensorInput entirely — see `itemOdorOf`).
+   * When the fly's centre ends up closer to a rock's centre than
+   * ROCK_BLOCK_DISTANCE (rock radius + fly radius), it is pushed back out
+   * along the rock-to-fly direction to exactly that distance and its
+   * heading is reflected across the contact normal, mirroring the wall
+   * bounce in `applyBoundary` so the fly visibly deflects off rocks instead
+   * of clipping through them.
+   */
+  private applyRockCollisions(): void {
+    if (!Number.isFinite(this.fly.x) || !Number.isFinite(this.fly.z)) return;
+    for (const it of this.items) {
+      if (it.kind !== 'rock') continue;
+      if (!Number.isFinite(it.x) || !Number.isFinite(it.z)) continue;
+      const dx = this.fly.x - it.x;
+      const dz = this.fly.z - it.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      if (dist < ROCK_BLOCK_DISTANCE && dist > 1e-6) {
+        const nx = dx / dist;
+        const nz = dz / dist;
+        this.fly.x = it.x + nx * ROCK_BLOCK_DISTANCE;
+        this.fly.z = it.z + nz * ROCK_BLOCK_DISTANCE;
+        // Reflect the heading's direction vector across the contact normal
+        // (n): v' = v - 2*(v.n)*n, then convert back to a heading.
+        const vx = Math.sin(this.fly.heading);
+        const vz = Math.cos(this.fly.heading);
+        const dot = vx * nx + vz * nz;
+        const rvx = vx - 2 * dot * nx;
+        const rvz = vz - 2 * dot * nz;
+        this.fly.heading = Math.atan2(rvx, rvz);
+      } else if (dist <= 1e-6) {
+        // Degenerate exact-centre overlap (should not occur given placement
+        // validation, but guarded so a pathological state can't divide by
+        // zero): push along a fixed axis.
+        this.fly.x = it.x + ROCK_BLOCK_DISTANCE;
+      }
+    }
+  }
+
+  /**
    * Shared trial-recording helper used by BOTH live reward contacts
    * (checkContacts) and controlled conditioning exposures (condition()), so
    * every actual reward encounter — live or controlled — increments the
@@ -397,57 +476,80 @@ class Lab implements LabEngine {
       const dx = this.fly.x - s.x;
       const dz = this.fly.z - s.z;
       if (Math.sqrt(dx * dx + dz * dz) <= CONTACT_RADIUS) {
-        const idx = this.odorIndex(s.id);
-        const isRewardOdor = s.id === this.rewardOdor;
-        const hasFood = s.foodPortions > 0;
-        // Rewarded odour with food left: real +1 reward and a meal. Rewarded
-        // odour with no food left: the scent (scented substrate, no
-        // nutrient) still carries a real 0 reward through the same update,
-        // so the fly can still *learn* that this patch stopped paying off,
-        // but nothing is eaten. Bitter (non-rewarded) odour is always -0.5
-        // and never consumes food, food or no food.
-        const reward = isRewardOdor ? (hasFood ? 1 : 0) : -0.5;
-        const fed = isRewardOdor && hasFood;
-
-        const result = predictAndLearn(sensory, this.weights, idx, reward, this.learning);
-        this.weights = result.weights;
-        this.lastBrain = {
-          sensory,
-          hidden: result.hidden,
-          outputs: result.outputs,
-          prediction: result.prediction,
-          error: result.error,
-          reward,
-        };
-        // Record this contact as a trial regardless of whether learning is
-        // frozen: a frozen trial still counts as an exposure (weights just
-        // don't move), matching condition()'s freeze behaviour.
-        this.recordTrial(reward);
-        this.encounters += 1;
-        this.cooldownRemaining = CONTACT_COOLDOWN;
-
-        if (fed) {
-          s.foodPortions -= 1;
-          this.meals += 1;
-          this.behavior = 'feeding';
-          this.stopTotal = FEEDING_DURATION;
-          this.stopRemaining = FEEDING_DURATION;
-          this.lastEvent = `Contact with source ${s.id} (rewarded odour): fed, reward ${reward.toFixed(2)}, prediction error ${result.error.toFixed(3)}.`;
-        } else {
-          this.behavior = 'tasting';
-          this.stopTotal = TASTING_DURATION;
-          this.stopRemaining = TASTING_DURATION;
-          const tasteNote = isRewardOdor ? 'no food left' : 'bitter odour';
-          this.lastEvent = `Contact with source ${s.id} (${tasteNote}): reward ${reward.toFixed(2)}, prediction error ${result.error.toFixed(3)}.`;
-        }
-        // Dispersal (ballistic turn-away) is queued now but only takes
-        // effect once the stop finishes and speed resumes (see step()).
-        this.disperseRemaining = 1.5;
-        this.disperseHeading = this.fly.heading + Math.PI + (this.rng() - 0.5) * DISPERSE_TURN;
-        return true;
+        return this.applyContactReward(sensory, s.id, s);
+      }
+    }
+    // Food items are independent of base dishes but follow the exact same
+    // contact/reward/depletion rule keyed off the item's own odour kind.
+    for (const it of this.items) {
+      if (!itemIsFood(it.kind)) continue;
+      if (!Number.isFinite(it.x) || !Number.isFinite(it.z)) continue;
+      const dx = this.fly.x - it.x;
+      const dz = this.fly.z - it.z;
+      if (Math.sqrt(dx * dx + dz * dz) <= CONTACT_RADIUS) {
+        const odor: Odor = it.kind === 'food-a' ? 'A' : 'B';
+        return this.applyContactReward(sensory, odor, it);
       }
     }
     return false;
+  }
+
+  /**
+   * Shared reward/taste/depletion application for a single contact, used by
+   * both base-dish sources and food-kind world items: same odour identity,
+   * same reward rule, same feeding/tasting stop, applied to whichever
+   * object (Source or WorldItem, both of which carry `id`/`kind`-derived
+   * odour and `foodPortions`) was actually touched.
+   */
+  private applyContactReward(sensory: number[], odor: Odor, portionHolder: { foodPortions: number; x: number; z: number }): boolean {
+    const idx = this.odorIndex(odor);
+    const isRewardOdor = odor === this.rewardOdor;
+    const hasFood = portionHolder.foodPortions > 0;
+    // Rewarded odour with food left: real +1 reward and a meal. Rewarded
+    // odour with no food left: the scent (scented substrate, no
+    // nutrient) still carries a real 0 reward through the same update,
+    // so the fly can still *learn* that this patch stopped paying off,
+    // but nothing is eaten. Bitter (non-rewarded) odour is always -0.5
+    // and never consumes food, food or no food.
+    const reward = isRewardOdor ? (hasFood ? 1 : 0) : -0.5;
+    const fed = isRewardOdor && hasFood;
+
+    const result = predictAndLearn(sensory, this.weights, idx, reward, this.learning);
+    this.weights = result.weights;
+    this.lastBrain = {
+      sensory,
+      hidden: result.hidden,
+      outputs: result.outputs,
+      prediction: result.prediction,
+      error: result.error,
+      reward,
+    };
+    // Record this contact as a trial regardless of whether learning is
+    // frozen: a frozen trial still counts as an exposure (weights just
+    // don't move), matching condition()'s freeze behaviour.
+    this.recordTrial(reward);
+    this.encounters += 1;
+    this.cooldownRemaining = CONTACT_COOLDOWN;
+
+    if (fed) {
+      portionHolder.foodPortions -= 1;
+      this.meals += 1;
+      this.behavior = 'feeding';
+      this.stopTotal = FEEDING_DURATION;
+      this.stopRemaining = FEEDING_DURATION;
+      this.lastEvent = `Contact with odour ${odor} (rewarded odour): fed, reward ${reward.toFixed(2)}, prediction error ${result.error.toFixed(3)}.`;
+    } else {
+      this.behavior = 'tasting';
+      this.stopTotal = TASTING_DURATION;
+      this.stopRemaining = TASTING_DURATION;
+      const tasteNote = isRewardOdor ? 'no food left' : 'bitter odour';
+      this.lastEvent = `Contact with odour ${odor} (${tasteNote}): reward ${reward.toFixed(2)}, prediction error ${result.error.toFixed(3)}.`;
+    }
+    // Dispersal (ballistic turn-away) is queued now but only takes
+    // effect once the stop finishes and speed resumes (see step()).
+    this.disperseRemaining = 1.5;
+    this.disperseHeading = this.fly.heading + Math.PI + (this.rng() - 0.5) * DISPERSE_TURN;
+    return true;
   }
 
   private flattenSensors(sensors: SensorInput): number[] {
@@ -513,6 +615,7 @@ class Lab implements LabEngine {
     this.fly.x += Math.sin(this.fly.heading) * this.fly.speed * clampedDt;
     this.fly.z += Math.cos(this.fly.heading) * this.fly.speed * clampedDt;
     this.applyBoundary();
+    this.applyRockCollisions();
 
     // Re-sample once at the fly's final pose for this tick. This single
     // reading is what both contact-checking and the displayed brain state
@@ -580,6 +683,7 @@ class Lab implements LabEngine {
       behavior: this.behavior,
       feedingProgress: this.stopTotal > 0 ? clamp((this.stopTotal - this.stopRemaining) / this.stopTotal, 0, 1) : 0,
       meals: this.meals,
+      items: this.items.map((it) => ({ ...it })),
     };
   }
 
@@ -676,6 +780,15 @@ class Lab implements LabEngine {
 
   resetPosition(): void {
     this.fly = { x: 0, z: 3, heading: 0, speed: BASE_SPEED };
+    // A rock may have been added at the start while the fly was elsewhere.
+    // Reset to nearby clear ground rather than teleporting inside it.
+    const clear=(x:number,z:number)=>this.items.every(it=>it.kind!=='rock'||Math.hypot(it.x-x,it.z-z)>=ROCK_BLOCK_DISTANCE);
+    if(!clear(0,3)){
+      search: for(let r=1;r<=12;r++)for(let a=0;a<24;a++){
+        const x=Math.sin(a*Math.PI/12)*r,z=3+Math.cos(a*Math.PI/12)*r;
+        if(Math.abs(x)<=WORLD_HALF&&Math.abs(z)<=WORLD_HALF&&clear(x,z)){this.fly.x=x;this.fly.z=z;break search;}
+      }
+    }
     this.cooldownRemaining = 0;
     this.disperseRemaining = 0;
     this.behavior = 'exploring';
@@ -724,7 +837,89 @@ class Lab implements LabEngine {
     // meals, or an in-progress feeding/tasting stop (so refilling mid-stop
     // cannot restart or duplicate the reward already delivered at contact).
     for (const s of this.sources) s.foodPortions = INITIAL_FOOD_PORTIONS;
+    for (const it of this.items) {
+      if (itemIsFood(it.kind)) it.foodPortions = INITIAL_FOOD_PORTIONS;
+    }
     this.lastEvent = 'Food dishes refilled. Learned memory unchanged.';
+  }
+
+  /**
+   * Places a new world item. Validates kind and coordinates, enforces the
+   * MAX_ITEMS cap, clamps to [-ITEM_BOUND, ITEM_BOUND], and refuses
+   * placements that would overlap (< ITEM_MIN_SEPARATION) an existing rock
+   * or item, or that would put a rock within ROCK_BLOCK_DISTANCE of the
+   * fly or a base dish (so a rock can never be dropped already
+   * overlapping something it would otherwise need to push out of the way).
+   * Returns the new item's uid, or null if the placement was refused.
+   * Never touches weights/history — placement carries no reward semantics.
+   */
+  addItem(kind: WorldItemKind, x: number, z: number): string | null {
+    const validKinds: WorldItemKind[] = ['food-a', 'food-b', 'scent-a', 'scent-b', 'rock'];
+    if (!validKinds.includes(kind)) {
+      this.lastEvent = `Ignored addItem: invalid kind "${String(kind)}".`;
+      return null;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(z)) {
+      this.lastEvent = 'Ignored addItem: coordinates must be finite.';
+      return null;
+    }
+    if (this.items.length >= MAX_ITEMS) {
+      this.lastEvent = `Ignored addItem: maximum of ${MAX_ITEMS} placed items reached.`;
+      return null;
+    }
+    const cx = clamp(x, -ITEM_BOUND, ITEM_BOUND);
+    const cz = clamp(z, -ITEM_BOUND, ITEM_BOUND);
+
+    const dist = (ax: number, az: number, bx: number, bz: number) => Math.hypot(ax - bx, az - bz);
+
+    for (const it of this.items) {
+      if (dist(cx, cz, it.x, it.z) < ITEM_MIN_SEPARATION) {
+        this.lastEvent = 'Ignored addItem: overlaps an existing item.';
+        return null;
+      }
+    }
+    if (kind === 'rock') {
+      if (dist(cx, cz, this.fly.x, this.fly.z) < ROCK_BLOCK_DISTANCE) {
+        this.lastEvent = 'Ignored addItem: rock would overlap the fly.';
+        return null;
+      }
+      for (const s of this.sources) {
+        if (dist(cx, cz, s.x, s.z) < ITEM_MIN_SEPARATION) {
+          this.lastEvent = 'Ignored addItem: rock would overlap a base dish.';
+          return null;
+        }
+      }
+    }
+
+    const uid = `item-${this.nextItemUid++}`;
+    const foodPortions = itemIsFood(kind) ? INITIAL_FOOD_PORTIONS : 0;
+    this.items.push({ uid, kind, x: cx, z: cz, foodPortions });
+    // Placement changes the sensed field (food/scent items contribute
+    // odour) and can change rock geometry, so refresh sensors/passive brain
+    // read-out immediately, even while paused and step() is not running.
+    this.refreshPassiveState();
+    this.lastEvent = `Placed ${kind} item at (${cx.toFixed(1)}, ${cz.toFixed(1)}).`;
+    return uid;
+  }
+
+  /** Removes a single item by uid. No-op (with an event note) if not found.
+   * Never touches weights/history/memory. */
+  removeItem(uid: string): void {
+    const before = this.items.length;
+    this.items = this.items.filter((it) => it.uid !== uid);
+    if (this.items.length === before) {
+      this.lastEvent = `Ignored removeItem: no item with uid "${uid}".`;
+      return;
+    }
+    this.refreshPassiveState();
+    this.lastEvent = `Removed item ${uid}.`;
+  }
+
+  /** Removes all placed items. Never touches weights/history/memory. */
+  clearItems(): void {
+    this.items = [];
+    this.refreshPassiveState();
+    this.lastEvent = 'Cleared all placed items.';
   }
 
   /**
