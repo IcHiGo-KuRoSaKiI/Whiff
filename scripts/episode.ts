@@ -7,6 +7,8 @@
 import { createLab } from '../src/simulation/engine';
 
 export const EPISODE_SECONDS = 40;
+/** Stage 2 = demo-like worlds: more flies, dishes far apart, longer episodes. */
+export const STAGE = Number(process.env.WHIFF_STAGE ?? 1);
 export const ENERGY_COST = 0.04;
 
 function rngFrom(seed: number) {
@@ -21,16 +23,21 @@ function rngFrom(seed: number) {
 
 export interface EpisodeResult { fitness: number; bites: number; energy: number; flies: number; airborneFraction: number }
 
-export function runEpisode(params: ArrayLike<number>, seed: number, seconds = EPISODE_SECONDS): EpisodeResult {
+export function runEpisode(params: ArrayLike<number>, seed: number, seconds = STAGE === 2 ? 60 : EPISODE_SECONDS, stage = STAGE): EpisodeResult {
   const r = rngFrom(seed * 7919 + 13);
-  const flies = 1 + Math.floor(r() * 3);
+  const flies = stage === 2 ? 2 + Math.floor(r() * 5) : 1 + Math.floor(r() * 3);
   const lab = createLab(seed, { flies, policy: params, regrow: true });
   lab.setRewardOdor(r() < 0.5 ? 'A' : 'B');
   // Dishes land 2–12 units from the first fly's start, at least 6 apart.
   const [hx, hz] = [0, 3];
   const spot = () => { const a = r() * Math.PI * 2, d = 2 + r() * 10; return [Math.max(-15, Math.min(15, hx + Math.cos(a) * d)), Math.max(-15, Math.min(15, hz + Math.sin(a) * d))]; };
   let ax = 0, az = 0, bx = 0, bz = 0;
-  do { [ax, az] = spot(); [bx, bz] = spot(); } while (Math.hypot(ax - bx, az - bz) < 6);
+  if (stage === 2) {
+    // Anywhere in the room, at least 12 apart: long trips, where flying might pay.
+    do { ax = (r() * 2 - 1) * 14; az = (r() * 2 - 1) * 14; bx = (r() * 2 - 1) * 14; bz = (r() * 2 - 1) * 14; } while (Math.hypot(ax - bx, az - bz) < 12);
+  } else {
+    do { [ax, az] = spot(); [bx, bz] = spot(); } while (Math.hypot(ax - bx, az - bz) < 6);
+  }
   lab.moveSource('A', ax, az);
   lab.moveSource('B', bx, bz);
   for (const f of lab.snapshot().flies) {

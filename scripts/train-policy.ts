@@ -13,7 +13,7 @@
  */
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { writeFileSync, existsSync, readFileSync } from 'node:fs';
-import { runEpisode } from './episode';
+import { runEpisode, STAGE } from './episode';
 import { PARAM_COUNT, OBS_SIZE, HIDDEN, ACT_SIZE } from '../src/simulation/policy';
 
 const OUT = new URL('../src/simulation/policy.json', import.meta.url);
@@ -66,7 +66,7 @@ if (!isMainThread) {
   let bestTheta = Float64Array.from(theta);
   if (existsSync(OUT)) {
     const prev = JSON.parse(readFileSync(OUT, 'utf8'));
-    if (prev.generation > 0 && prev.params?.length === PARAM_COUNT) { theta.set(prev.params); bestTheta = Float64Array.from(theta); best = prev.validation ?? -Infinity; console.log('resuming from saved policy, validation', best); }
+    if (prev.generation > 0 && prev.params?.length === PARAM_COUNT) { theta.set(prev.params); bestTheta = Float64Array.from(theta); best = (prev.stage ?? 1) === STAGE ? prev.validation ?? -Infinity : -Infinity; console.log('resuming from saved policy (stage', prev.stage ?? 1, '), best reset:', best === -Infinity); }
   }
 
   const validate = async (p: number[]) => (await evaluateAll(VALIDATION_SEEDS.map((s, i) => ({ id: i, params: p, seeds: [s] })))).reduce((a, b) => a + b, 0) / VALIDATION_SEEDS.length;
@@ -103,7 +103,7 @@ if (!isMainThread) {
       if (val > best) {
         best = val;
         bestTheta = Float64Array.from(theta);
-        writeFileSync(OUT, JSON.stringify({ note: 'movement network trained by evolution strategies (scripts/train-policy.ts)', generation: gen, validation: val, params: Array.from(theta, (x) => Math.round(x * 1e5) / 1e5) }));
+        writeFileSync(OUT, JSON.stringify({ note: 'movement network trained by Augmented Random Search (scripts/train-policy.ts)', stage: STAGE, generation: gen, validation: val, params: Array.from(theta, (x) => Math.round(x * 1e5) / 1e5) }));
         line += ' saved';
       }
     }

@@ -165,8 +165,9 @@ class Lab implements LabEngine {
   private readonly brainDt: number;
   private readonly maxFlies: number;
   private sources: Source[] = [
-    { id: 'A', x: -8, z: -4, foodPortions: INITIAL_FOOD_PORTIONS },
-    { id: 'B', x: 8, z: 4, foodPortions: INITIAL_FOOD_PORTIONS },
+    // Equal distance from the first fly's start, so only learned value can break the tie.
+    { id: 'A', x: -7, z: -1, foodPortions: INITIAL_FOOD_PORTIONS },
+    { id: 'B', x: 7, z: -1, foodPortions: INITIAL_FOOD_PORTIONS },
   ];
   private items: WorldItem[] = [];
   private nextItemUid = 1;
