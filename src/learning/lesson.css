@@ -536,3 +536,29 @@
   .cluster-bench [data-bench-phase].phase-active{box-shadow:inset 4px 0 0 #6d8f4b}.phase-rail>div{grid-template-columns:auto 1fr;column-gap:6px}.phase-rail>div span{line-height:1.2}.cluster-settings>div{align-items:stretch}.cluster-settings>div>*{flex:1 1 auto}.cluster-settings .speed{width:100%}.cluster-settings .speed button{flex:1}.preset-controls select{width:100%}.start-preview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible}.start-preview>div{min-width:0;flex-direction:column;padding:7px 3px}.start-preview .mini-grid.big{grid-template-columns:repeat(4,11px)}.start-preview .mini-grid.big i{width:11px;height:11px}.picture-pair>span{font-size:16px}.colour-count{font-size:14px}.colour-caption{font-size:13px;line-height:1.5}
 }
 @media(prefers-reduced-motion:reduce){.cluster-bench [data-bench-phase],.phase-rail>div{transition:none}.phase-rail>div.active{transform:none}.map-territories{filter:none!important;opacity:.15}}
+
+/* ---- tab 2 round 3: phone step-through stays beside the evidence ---- */
+.cluster-mobile-step{display:none}
+@media(max-width:600px){
+  #un-1{padding-bottom:76px}
+  .cluster-mobile-step.is-in-view{position:fixed;z-index:30;right:max(10px,env(safe-area-inset-right,0px));bottom:env(safe-area-inset-bottom,0px);left:max(10px,env(safe-area-inset-left,0px));display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:7px;padding:8px;border:1px solid #cfd9bf;border-bottom-color:#b9c7a5;border-radius:12px 12px 0 0;background:rgba(251,252,246,.97);box-shadow:0 -7px 18px rgba(39,57,45,.14);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+  .cluster-mobile-step strong{min-width:0;color:#314f3b;font-size:13px;line-height:1.25;text-wrap:balance}
+  .cluster-mobile-step button{min-width:0!important;min-height:44px;padding:9px 12px;white-space:nowrap}
+  #un-1 .cluster-bench>.bench-input,#un-1 .cluster-bench>.bench-weights{padding:12px 14px}
+  #un-1 .bench-input>p:not(.seen-count){display:none}
+  #un-1 .cluster-bench h3{margin-bottom:5px;font-size:16px}
+  #un-1 #cluster-input{max-width:168px;margin:9px auto;padding:9px;gap:4px}
+  #un-1 #cluster-input .led{min-height:30px;padding:1px}
+  #un-1 #cluster-input .led span{width:27px;height:27px}
+  #un-1 .seen-count{text-align:center;line-height:1.4}
+  #un-1 .bench-weights>p{margin-bottom:7px;line-height:1.45}
+  #un-1 .neurons{margin-top:7px}
+  #un-1 .neuron{gap:4px;padding:7px 2px}
+  #un-1 .neuron .mini-grid.big{grid-template-columns:repeat(4,11px);gap:2px;padding:6px}
+  #un-1 .neuron .mini-grid.big i{width:11px;height:11px}
+  #un-1 .neuron output{min-height:2.5em;line-height:1.2}
+}
+@media(max-width:350px){
+  .cluster-mobile-step{gap:5px}.cluster-mobile-step strong{font-size:12px}.cluster-mobile-step button{padding-inline:9px}
+}
+@media(max-width:600px){#un-1 .cluster-auto>.auto-controls{display:none}}

@@ -126,6 +126,11 @@ export function mountCluster(host: HTMLElement) {
   <section class="chapter" id="un-1">
     ${chapterHead(1, 'No answers this time.', 'Same 4×4 board, but nobody says yes or no. I only give it patterns. Then I let three neurons compete over which one each pattern looks most like.')}
     <div class="cluster-purpose"><strong>No answers, no thumbs. Just a pile of patterns.</strong><span>Its job: sort them into piles of look-alikes without anyone saying what the piles are. Three neurons = three piles.</span></div>
+    <div class="cluster-mobile-step" id="cluster-mobile-step" aria-label="Sorting controls">
+      <strong id="cluster-mobile-phase" aria-live="polite">1 · Who's closest?</strong>
+      <button class="lesson-primary" id="cluster-next-mobile">Next step</button>
+      <button class="lesson-secondary" id="cluster-play-mobile">Play</button>
+    </div>
     <section class="bench cluster-bench" aria-label="Unsupervised learning bench">
       <div class="bench-input">
         <h3 id="arrival-title">A new pattern arrives</h3>
@@ -135,7 +140,7 @@ export function mountCluster(host: HTMLElement) {
       </div>
       <div class="bench-weights" data-bench-phase="compare">
         <h3>1. Who's closest?</h3>
-        <p>A score of 3 means the same total squared mismatch as three fully wrong lights. Smallest wins.</p>
+        <p>About how many lights are off. Partly wrong lights count partly. Fewest mismatches wins.</p>
         <div class="neurons" id="neurons"></div>
       </div>
       <div class="bench-result" data-bench-phase="move">
@@ -459,7 +464,6 @@ export function mountCluster(host: HTMLElement) {
   }
 
   function drawControls() {
-    const manualCompare = run?.kind === 'manual' && active?.phase === 'compare';
     const manualMoving = run?.kind === 'manual' && active?.phase !== 'compare';
     const automatic = Boolean(run && run.kind !== 'manual');
     for (const id of ['cluster-next', 'cluster-next-map']) {
@@ -472,6 +476,16 @@ export function mountCluster(host: HTMLElement) {
     $('cluster-pause').hidden = !automatic;
     $('cluster-stop').hidden = !run;
     $('cluster-pause').textContent = run?.paused ? 'Resume' : 'Pause';
+
+    const mobileNext = $('cluster-next-mobile') as HTMLButtonElement;
+    const mobilePlay = $('cluster-play-mobile') as HTMLButtonElement;
+    mobileNext.disabled = automatic || Boolean(manualMoving);
+    mobilePlay.textContent = run ? 'Stop' : 'Play';
+    mobilePlay.setAttribute('aria-label', run ? 'Stop sorting' : 'Play thirty patterns');
+    $('cluster-mobile-phase').textContent = active && active.phase !== 'compare'
+      ? '2 · Winner moves'
+      : "1 · Who's closest?";
+
     host.querySelectorAll<HTMLButtonElement>('[data-cluster-speed]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.clusterSpeed === speed)));
   }
 
@@ -680,8 +694,10 @@ export function mountCluster(host: HTMLElement) {
   }
 
   $('cluster-next').onclick = advanceManual;
+  $('cluster-next-mobile').onclick = advanceManual;
   $('cluster-next-map').onclick = advanceManual;
   $('cluster-play').onclick = () => startAnimated(30);
+  $('cluster-play-mobile').onclick = () => run ? stopRun(true) : startAnimated(30);
   $('cluster-play-map').onclick = () => startAnimated(30);
   $('cluster-skip').onclick = startSkip;
   $('cluster-skip-map').onclick = startSkip;
@@ -738,6 +754,13 @@ export function mountCluster(host: HTMLElement) {
     const tab = (event.target as Element | null)?.closest<HTMLElement>('[role="tab"]');
     if (tab && tab.getAttribute('aria-controls') !== host.id) stopRun(false);
   }, true);
+
+  // Show the phone controls only while chapter 1 occupies the usable viewport.
+  const mobileStep = $('cluster-mobile-step');
+  const chapterOneObserver = new IntersectionObserver(([entry]) => {
+    mobileStep.classList.toggle('is-in-view', entry.isIntersecting);
+  }, { rootMargin: '-136px 0px -68px 0px' });
+  chapterOneObserver.observe($('un-1'));
 
   // lesson.ts hides this panel instead of unmounting it. Stop timers as soon as that happens.
   const hiddenObserver = new MutationObserver(() => { if (host.hidden) stopRun(false); });
