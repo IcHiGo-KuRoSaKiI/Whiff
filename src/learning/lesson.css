@@ -427,3 +427,36 @@
   .feature-map{grid-template-columns:repeat(3,40px)}
 }
 @media(prefers-reduced-motion:reduce){.meter-needle,.m-knob,.m-knob::before,.m-led span,.verdict,.strip-item{transition:none}.m-knob.up,.m-knob.down,.tune output.up,.tune output.down{animation:none}}
+/* ---- mobile UX: compact teacher switcher + sticky chapter navigation ---- */
+.tab-label-short{display:none}
+.chapter-strip a.is-current,.chapter-strip a[aria-current="location"]{background:#314f3b;color:#fbfcf6}
+.chapter-strip a.is-current b,.chapter-strip a[aria-current="location"] b{background:#eef2e3;color:#314f3b}
+
+@media(max-width:600px){
+  .lesson-page{--lesson-sticky-top:max(8px,env(safe-area-inset-top,0px));--teacher-switch-height:56px;--chapter-strip-height:62px}
+  .lesson-intro{padding:34px 0 28px}
+  .teacher-tabs{position:sticky;top:var(--lesson-sticky-top);z-index:20;height:var(--teacher-switch-height);margin:0 0 14px;padding:4px;gap:4px;border:1px solid #dde5cd;box-shadow:0 8px 18px rgba(39,57,45,.1)}
+  .teacher-tabs button{min-width:0;min-height:46px;padding:0 8px;align-items:center;justify-content:center;text-align:center;border:1px solid transparent}
+  .teacher-tabs button strong{font-size:13px;line-height:1;white-space:nowrap}
+  .teacher-tabs button[aria-selected=true]{border-color:#d9e2c9;box-shadow:0 2px 6px rgba(39,57,45,.12)}
+  .teacher-tabs .tab-label-full,.teacher-tabs .tab-method{display:none}
+  .teacher-tabs .tab-label-short{display:inline;color:inherit;font:inherit;letter-spacing:inherit}
+
+  .chapter-strip{position:sticky;top:calc(var(--lesson-sticky-top) + var(--teacher-switch-height) + 6px);z-index:19;gap:8px;margin:0 -20px 12px;padding:8px 20px 9px;overflow-x:auto;overscroll-behavior-inline:contain;scroll-padding-inline:20px;scroll-snap-type:x proximity;scrollbar-width:none;background:rgba(251,252,246,.97);border-bottom:1px solid #dce2d2;box-shadow:0 6px 12px rgba(39,57,45,.06)}
+  .chapter-strip::-webkit-scrollbar{display:none}
+  .chapter-strip a{min-height:44px;padding:5px 13px 5px 5px;gap:8px;scroll-snap-align:start;white-space:nowrap;border:1px solid transparent}
+  .chapter-strip a b{width:32px;height:32px;font-size:12px}
+  .chapter-strip a.is-current,.chapter-strip a[aria-current="location"]{border-color:#314f3b;box-shadow:0 2px 6px rgba(39,57,45,.14)}
+  .lesson-page .chapter{scroll-margin-top:calc(var(--lesson-sticky-top) + var(--teacher-switch-height) + 72px)}
+  .needle-bar{top:calc(var(--lesson-sticky-top) + var(--teacher-switch-height) + 6px + var(--chapter-strip-height))}
+  .chapter-head{gap:12px;margin-bottom:20px}
+  .chapter-head h2{line-height:1.2;text-wrap:balance}
+  .chapter-head p{font-size:15px!important;line-height:1.7}
+  .lesson-primary,.lesson-secondary,.lesson-quiet,.practice-controls button,.draw-presets button,.stuck-controls button,.stuck-controls select,.lesson-page select{min-height:44px}
+  .lesson-quiet{display:inline-flex;align-items:center}
+}
+
+@media(prefers-reduced-motion:reduce){
+  .teacher-panel{animation:none}
+  .chapter-strip{scroll-behavior:auto}
+}
