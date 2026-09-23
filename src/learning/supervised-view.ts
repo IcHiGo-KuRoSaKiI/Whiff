@@ -119,7 +119,7 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
           <div class="m-grid m-lights" role="group" aria-label="Lights">${Array.from({ length: SIZE }, (_, i) => `<button class="m-led" data-led="${i}" aria-label="Light ${i + 1}" aria-pressed="false"><span></span></button>`).join('')}</div>
         </div>
         <div class="m-panel">
-          <h3>Knobs <small>tap one to turn it</small></h3>
+          <h3>Knobs <small>drag to turn</small></h3>
           <div class="m-grid m-knobs" role="group" aria-label="Knobs">${Array.from({ length: SIZE }, (_, i) => `<button class="m-knob" data-knob="${i}" aria-label="Knob ${i + 1}"><b></b></button>`).join('')}</div>
         </div>
         <div class="m-side">
@@ -549,8 +549,34 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
     caption(`${what ? `That’s ${what}.` : 'Your drawing.'} Is the verdict right? If not, tell it: “Should be YES” or “Should be NO”.`);
     renderMachine();
   }));
+  // Drag a knob to turn it: up or right = up, down or left = down, one notch per DRAG_PX.
+  const DRAG_PX = 18;
   knobEls.forEach((el, i) => {
-    el.onclick = () => { stopRun(); selected = i; showPick = true; clearFlashes(); caption(`Knob ${i + 1} picked. It only counts when light ${i + 1} is on. Turn it with − and +.`); renderMachine(); };
+    let drag: { x: number; y: number; from: number; notches: number } | null = null;
+    let dragged = false;
+    el.onpointerdown = (e) => {
+      drag = { x: e.clientX, y: e.clientY, from: model.weights[i], notches: 0 };
+      dragged = false;
+      el.setPointerCapture(e.pointerId);
+    };
+    el.onpointermove = (e) => {
+      if (!drag) return;
+      const travel = (drag.y - e.clientY) + (e.clientX - drag.x);
+      const notches = Math.trunc(travel / DRAG_PX);
+      if (notches === drag.notches) return;
+      if (!dragged) { stopRun(); selected = i; dragged = true; }
+      const target = Math.max(-KNOB_LIMIT, Math.min(KNOB_LIMIT, drag.from + notches));
+      const d = target - model.weights[i];
+      drag.notches = notches;
+      if (d) turnKnob(d);
+    };
+    const end = () => { drag = null; };
+    el.onpointerup = end;
+    el.onpointercancel = end;
+    el.onclick = () => {
+      if (dragged) { dragged = false; return; }
+      stopRun(); selected = i; showPick = true; clearFlashes(); caption(`Knob ${i + 1} picked. It only counts when light ${i + 1} is on. Drag it up or down, or use − and +.`); renderMachine();
+    };
     el.onkeydown = (e) => {
       const d = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -1 : 0;
       if (!d) return;
