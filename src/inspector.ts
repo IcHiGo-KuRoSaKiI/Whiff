@@ -1,7 +1,7 @@
 import type { Snapshot } from './simulation/types';
-const colors={ink:'#53634f',a:'#b4822e',b:'#5b8da4',green:'#486c3a',cva:'#c75d82',kc:'#3d6b3a',approach:'#4f8a3c',avoid:'#c0553d'};
+const colors={ink:'#53634f',a:'#b4822e',b:'#5b8da4',green:'#486c3a',cva:'#c75d82',c:'#8a6cc4',kc:'#3d6b3a',approach:'#4f8a3c',avoid:'#c0553d'};
 import type { CircuitView } from './simulation/engine';
-import { ODOR_A_GLOMERULI, ODOR_B_GLOMERULI } from './simulation/mushroom-body';
+import { ODOR_A_GLOMERULI, ODOR_B_GLOMERULI, ODOR_C_GLOMERULI } from './simulation/mushroom-body';
 type Zone = { x: number; y: number; w: number; h: number; text: () => string };
 export class BrainInspector {
   private ctx:CanvasRenderingContext2D;
@@ -29,22 +29,23 @@ export class BrainInspector {
     heads.forEach(([x,t])=>c.fillText(t,x,12));
     // Smell: A, B and fly smell (cVA) at each antenna.
     const crowd=s.sensors.crowd??[0,0];
-    const smells:[string,number,number,string][]=[['A',s.sensors.left[0],s.sensors.right[0],colors.a],['B',s.sensors.left[1],s.sensors.right[1],colors.b],['cVA',crowd[0],crowd[1],colors.cva]];
+    const sc=s.sensors.c??[0,0];
+    const smells:[string,number,number,string][]=[['A',s.sensors.left[0],s.sensors.right[0],colors.a],['B',s.sensors.left[1],s.sensors.right[1],colors.b],['C',sc[0],sc[1],colors.c],['cVA',crowd[0],crowd[1],colors.cva]];
     smells.forEach(([name,l,r,col],i)=>{
-      const y=34+i*34;c.fillStyle=colors.ink;c.fillText(name,4,y-4);
+      const y=30+i*28;c.fillStyle=colors.ink;c.fillText(name,4,y-4);
       for(const [k,v] of [[0,l],[1,r]] as const){c.fillStyle='#e3e8da';c.fillRect(4,y+k*8,34,5);c.fillStyle=col;c.fillRect(4,y+k*8,34*Math.min(1,v),5);}
-      this.zones.push({x:0,y:y-12,w:42,h:28,text:()=>`${name==='cVA'?'Fly smell (cVA)':'Scent '+name} at left / right antenna: ${l.toFixed(2)} / ${r.toFixed(2)}`});
+      this.zones.push({x:0,y:y-12,w:42,h:26,text:()=>`${name==='cVA'?'Fly smell (cVA)':'Scent '+name} at left / right antenna: ${l.toFixed(2)} / ${r.toFixed(2)}`});
     });
     if(!circuit){c.fillStyle=colors.ink;c.fillText('Loading the wiring…',120,110);return;}
     // 53 receptor types (glomeruli).
     const gH=118/circuit.glom.length;
     for(let g=0;g<circuit.glom.length;g++){
       const name=circuit.glomeruli[g],v=Math.min(1,circuit.glom[g]);
-      const col=ODOR_A_GLOMERULI.includes(name)?colors.a:ODOR_B_GLOMERULI.includes(name)?colors.b:name==='DA1'?colors.cva:'#8d9a84';
+      const col=ODOR_A_GLOMERULI.includes(name)?colors.a:ODOR_B_GLOMERULI.includes(name)?colors.b:ODOR_C_GLOMERULI.includes(name)?colors.c:name==='DA1'?colors.cva:'#8d9a84';
       c.fillStyle='#e6eadf';c.fillRect(46,20+g*gH,38,Math.max(1,gH-1));
       c.fillStyle=col;c.globalAlpha=.25+.75*v;c.fillRect(46,20+g*gH,38*v,Math.max(1,gH-1));c.globalAlpha=1;
     }
-    this.zones.push({x:44,y:18,w:42,h:122,text:()=>{const on=circuit.glomeruli.filter((_,g)=>circuit.glom[g]>.02);return `Receptor types firing: ${on.length?on.join(', '):'none'}. A and B are made-up smells on real channels; cVA uses its real one, DA1.`;}});
+    this.zones.push({x:44,y:18,w:42,h:122,text:()=>{const on=circuit.glomeruli.filter((_,g)=>circuit.glom[g]>.02);return `Receptor types firing: ${on.length?on.join(', '):'none'}. A, B and C are made-up smells on real channels (C shares three of A's); cVA uses its real one, DA1.`;}});
     // 139 projection neurons, 7 across.
     for(let i=0;i<circuit.pn.length;i++){
       const x=92+(i%7)*6,y=20+Math.floor(i/7)*5.9,v=Math.min(1,circuit.pn[i]);

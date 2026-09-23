@@ -568,15 +568,15 @@ export class FlyWorld {
       const compact = !full && this.labelMode === 'names' && food;
       view.label.hidden = !pos.visible || (!full && !compact);
       view.label.classList.toggle('compact', compact); view.label.classList.toggle('faded', !full && !compact);
-      view.label.classList.toggle('scent-b', item.kind.endsWith('b'));
+      view.label.classList.toggle('scent-b', item.kind.endsWith('b')); view.label.classList.toggle('scent-c', item.kind.endsWith('c'));
       view.label.classList.toggle('selected', sel); view.label.setAttribute('aria-pressed', String(sel));
-      const text = item.kind === 'rock' ? 'Rock' : `${food ? 'Food' : 'Smell'} ${item.kind.endsWith('a') ? 'A' : 'B'}${food ? ` · ${item.foodPortions}` : ''}`;
+      const text = item.kind === 'rock' ? 'Rock' : `${food ? 'Food' : 'Smell'} ${item.kind.slice(-1).toUpperCase()}${food ? ` · ${item.foodPortions}` : ''}`;
       // Compact = just the bites left, coloured by smell (A amber, B blue).
       const shown = view.label.classList.contains('compact') ? String(item.foodPortions) : text;
       if (view.label.textContent !== shown) view.label.textContent = shown;
       view.label.setAttribute('aria-label', text);
       // Kind can change in place (A ⇄ B): recolour the smell cloud to match.
-      if (view.plume) (view.plume.material as THREE.ShaderMaterial).uniforms.uColor.value.set(item.kind.endsWith('a') ? '#f0cb78' : '#83b5d4');
+      if (view.plume) (view.plume.material as THREE.ShaderMaterial).uniforms.uColor.value.set(item.kind.endsWith('a') ? '#f0cb78' : item.kind.endsWith('b') ? '#83b5d4' : '#b39ddb');
     }
   }
 }

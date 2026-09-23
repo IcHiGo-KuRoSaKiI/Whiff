@@ -759,7 +759,7 @@ class Lab implements LabEngine {
       time: this.time,
       fly: { x: fly.body.x, y: fly.body.y, z: fly.body.z, heading: fly.body.heading, speed: fly.body.speed, airborne: fly.body.airborne },
       sources: this.sources.map((src) => ({ ...src })),
-      sensors: { left: [...s.left] as [number, number], right: [...s.right] as [number, number], crowd: [...(s.crowd ?? [0, 0])] as [number, number] },
+      sensors: { left: [...s.left] as [number, number], right: [...s.right] as [number, number], crowd: [...(s.crowd ?? [0, 0])] as [number, number], c: [...(s.c ?? [0, 0])] as [number, number] },
       brain: this.brainOf(fly),
       trial: fly.trial,
       rewardOdor: this.rewardOdor,
