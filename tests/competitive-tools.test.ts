@@ -2,14 +2,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   HIDDEN_SHAPES,
+  START_PRESETS,
   anomalyThreshold,
   assignPileName,
+  carving,
+  countRgbColours,
   createPrototypes,
+  createStartPreset,
   learnCompetitive,
   nearestDistance,
   percentile,
+  quantizeRgb,
   revealedStream,
   scorePileNames,
+  sunsetPicture,
   type Prototypes,
 } from '../src/learning/competitive.js';
 
@@ -50,4 +56,49 @@ test('three pile names score 300 fresh patterns against hidden truth', () => {
   assert.equal(score.correct, 300);
   assert.equal(score.accuracy, 1);
   assert.equal(scorePileNames(protos, names, []).accuracy, 0);
+});
+
+test('named starts deliberately produce a clean, merged, and dead-neuron run', () => {
+  const outcomes = Object.fromEntries(START_PRESETS.map((preset) => {
+    let protos = createStartPreset(preset.id);
+    const next = revealedStream(93);
+    const owners: number[] = [], hidden: number[] = [];
+    for (let i = 0; i < 150; i++) {
+      const sample = next();
+      const step = learnCompetitive(protos, sample.pattern);
+      protos = step.after;
+      owners.push(step.winner);
+      hidden.push(sample.hidden);
+    }
+    return [preset.id, carving(owners, hidden, 3)];
+  }));
+  assert.deepEqual([outcomes.good.dead, outcomes.good.merged, outcomes.good.split], [[], [], []]);
+  assert.deepEqual(outcomes['same-shape'].merged, [0]);
+  assert.deepEqual(outcomes['same-shape'].dead, []);
+  assert.deepEqual(outcomes['far-away'].dead, [2]);
+  assert.deepEqual(outcomes['far-away'].merged, [1]);
+  assert.throws(() => createStartPreset('missing' as never), RangeError);
+});
+
+test('procedural sunset has measured colours and quantizes to every requested palette size', () => {
+  const sunset = sunsetPicture();
+  assert.deepEqual([sunset.width, sunset.height, sunset.pixels.length], [96, 64, 96 * 64 * 3]);
+  assert.equal(countRgbColours(sunset.pixels), 1457);
+  for (const colours of [3, 8, 16]) {
+    const first = quantizeRgb(sunset, colours);
+    const second = quantizeRgb(sunset, colours);
+    assert.equal(first.sourceColours, 1457);
+    assert.equal(first.outputColours, colours);
+    assert.equal(first.palette.length, colours);
+    assert.deepEqual(first, second, `${colours}-colour result must be deterministic`);
+  }
+});
+
+test('RGB helpers reject malformed pictures and impossible palette requests', () => {
+  assert.throws(() => sunsetPicture(1, 64), RangeError);
+  assert.throws(() => countRgbColours([1, 2]), RangeError);
+  const sunset = sunsetPicture(4, 4);
+  assert.throws(() => quantizeRgb({ ...sunset, width: 3 }, 3), RangeError);
+  assert.throws(() => quantizeRgb(sunset, 0), RangeError);
+  assert.throws(() => quantizeRgb(sunset, 3, 0), RangeError);
 });

@@ -144,3 +144,111 @@ export function scorePileNames(
   const correct = examples.filter((example) => names[compete(protos, example.pattern).winner] === example.hidden).length;
   return { correct, total: examples.length, accuracy: examples.length ? correct / examples.length : 0 };
 }
+
+/** Named, deterministic starts used to demonstrate why starting position matters. */
+export type StartPresetId = 'good' | 'same-shape' | 'far-away';
+export const START_PRESETS: ReadonlyArray<{ id: StartPresetId; name: string; note: string }> = [
+  { id: 'good', name: 'Good start', note: 'One neuron begins near each hidden shape.' },
+  { id: 'same-shape', name: 'Two neurons start on the same shape', note: 'They waste a starting place, so two shapes end up sharing a pile.' },
+  { id: 'far-away', name: 'One neuron starts far from everything', note: 'It never wins, so it stays dead.' },
+];
+
+/** Build one of the chapter-3 teaching starts without consuming random state. */
+export function createStartPreset(id: StartPresetId, rate = 0.15): Prototypes {
+  const shape = (index: number) => [...HIDDEN_SHAPES[index].pixels];
+  if (id === 'good') return { weights: [shape(0), shape(1), shape(2)], rate };
+  if (id === 'same-shape') return { weights: [shape(0), shape(0), new Array(SIZE).fill(1)], rate };
+  if (id === 'far-away') return { weights: [shape(0), shape(1), new Array(SIZE).fill(1)], rate };
+  throw new RangeError(`Unknown competitive start preset: ${id}`);
+}
+
+export interface PixelPicture {
+  width: number;
+  height: number;
+  /** RGB bytes, three entries per pixel. */
+  pixels: Uint8ClampedArray;
+}
+
+export interface QuantizedPicture extends PixelPicture {
+  palette: number[][];
+  sourceColours: number;
+  outputColours: number;
+}
+
+/** A tiny deterministic sunset made from pixels, with no asset or canvas dependency. */
+export function sunsetPicture(width = 96, height = 64): PixelPicture {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 2 || height < 2) throw new RangeError('Picture dimensions must be integers of at least 2');
+  const pixels = new Uint8ClampedArray(width * height * 3);
+  const put = (x: number, y: number, rgb: number[]) => {
+    const at = (y * width + x) * 3;
+    pixels[at] = rgb[0]; pixels[at + 1] = rgb[1]; pixels[at + 2] = rgb[2];
+  };
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const nx = x / (width - 1), ny = y / (height - 1);
+    const glow = Math.max(0, 1 - Math.hypot(nx - 0.72, ny - 0.29) * 1.7);
+    let rgb = [
+      113 + 122 * (1 - ny) + 18 * glow,
+      92 + 66 * (1 - ny) + 28 * glow,
+      137 + 48 * (1 - ny) - 34 * glow,
+    ];
+    if (Math.hypot(nx - 0.72, ny - 0.27) < 0.105) rgb = [255, 222, 128];
+    const backHill = 0.60 + 0.055 * Math.sin(nx * 8.5) + 0.028 * Math.sin(nx * 19);
+    const frontHill = 0.76 + 0.045 * Math.sin(nx * 11 + 1.2);
+    if (ny > backHill) rgb = [75 + 20 * nx, 76 + 18 * nx, 91 + 15 * nx];
+    if (ny > frontHill) rgb = [38, 57 + 12 * nx, 51];
+    const trunk = nx > 0.18 && nx < 0.205 && ny > 0.48 && ny < 0.82;
+    const crown = Math.hypot((nx - 0.19) / 0.095, (ny - 0.43) / 0.13) < 1
+      || Math.hypot((nx - 0.14) / 0.07, (ny - 0.49) / 0.09) < 1
+      || Math.hypot((nx - 0.24) / 0.07, (ny - 0.49) / 0.09) < 1;
+    if (trunk) rgb = [57, 43, 38];
+    if (crown) rgb = [31, 59, 48];
+    put(x, y, rgb);
+  }
+  return { width, height, pixels };
+}
+
+/** Count distinct RGB triplets in a byte array. */
+export function countRgbColours(pixels: ArrayLike<number>): number {
+  if (pixels.length % 3) throw new RangeError('RGB data must contain three entries per pixel');
+  const colours = new Set<number>();
+  for (let i = 0; i < pixels.length; i += 3) colours.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]);
+  return colours.size;
+}
+
+/**
+ * Squash RGB pixels with the same closest-wins, winner-moves rule as the light demo.
+ * Farthest-first seeds make every requested palette slot useful; all later updates go
+ * through `learnCompetitive`, now on three colour channels instead of sixteen lights.
+ */
+export function quantizeRgb(picture: PixelPicture, colours: number, updatesPerPixel = 5): QuantizedPicture {
+  const { width, height, pixels } = picture;
+  const count = width * height;
+  if (pixels.length !== count * 3) throw new RangeError('RGB data does not match its picture dimensions');
+  if (!Number.isInteger(colours) || colours < 1 || colours > count) throw new RangeError('Palette size must fit the pixel count');
+  if (!Number.isInteger(updatesPerPixel) || updatesPerPixel < 1) throw new RangeError('Updates per pixel must be a positive integer');
+  const colourAt = (pixel: number) => [pixels[pixel * 3] / 255, pixels[pixel * 3 + 1] / 255, pixels[pixel * 3 + 2] / 255];
+  const seeds: number[][] = [colourAt(Math.floor(count * 0.27))];
+  while (seeds.length < colours) {
+    let bestPixel = 0, bestDistance = -1;
+    for (let pixel = 0; pixel < count; pixel++) {
+      const rgb = colourAt(pixel);
+      const distance = Math.min(...seeds.map((seed) => seed.reduce((sum, value, channel) => sum + (rgb[channel] - value) ** 2, 0)));
+      if (distance > bestDistance) { bestDistance = distance; bestPixel = pixel; }
+    }
+    seeds.push(colourAt(bestPixel));
+  }
+  let protos: Prototypes = { weights: seeds, rate: 0.08 };
+  const rng = makeRng(9109 + colours * 97);
+  for (let step = 0; step < count * updatesPerPixel; step++) protos = learnCompetitive(protos, colourAt(Math.floor(rng() * count))).after;
+  const palette = protos.weights.map((rgb) => rgb.map((value) => Math.round(Math.max(0, Math.min(1, value)) * 255)));
+  const output = new Uint8ClampedArray(pixels.length);
+  for (let pixel = 0; pixel < count; pixel++) {
+    const winner = compete(protos, colourAt(pixel)).winner;
+    output.set(palette[winner], pixel * 3);
+  }
+  return {
+    width, height, pixels: output, palette,
+    sourceColours: countRgbColours(pixels),
+    outputColours: countRgbColours(output),
+  };
+}

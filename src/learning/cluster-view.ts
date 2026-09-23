@@ -6,7 +6,8 @@
 import {
   createPrototypes, compete, learnCompetitive, revealedStream, unlabelledStream, carving, HIDDEN_SHAPES,
   anomalyThreshold, assignPileName, nearestDistance, scorePileNames,
-  type CompetitiveStep, type Prototypes,
+  START_PRESETS, createStartPreset, sunsetPicture, quantizeRgb,
+  type CompetitiveStep, type Prototypes, type StartPresetId, type PixelPicture,
 } from './competitive';
 import { fitProjection, project } from './projection';
 import { mountDrawTest, miniGrid } from './draw-test';
@@ -15,18 +16,18 @@ import { refreshSelects } from '../select-control';
 /** One colour per neuron, used on the tiles, maps, and win table. */
 export const NEURON_COLORS = ['#3f7a34', '#b4622d', '#2f6f96', '#8a4f9e', '#a8841c'];
 const SHAPE_MARKS = ['triangle', 'square', 'diamond'] as const;
-const STARTS = [3, 4, 5, 6, 7, 8, 9, 10];
+const RANDOM_STARTS = [3, 4, 5, 6, 7, 8, 9, 10];
 const MAX_DOTS = 240;
 const NORMAL_SAMPLE_SIZE = 300;
 const FRESH_SCORE_SIZE = 300;
 const SPEEDS = {
-  slow: { arrive: 800, compare: 1300, winner: 900, move: 1000, land: 750, chunk: 620 },
-  normal: { arrive: 300, compare: 650, winner: 430, move: 560, land: 340, chunk: 250 },
-  fast: { arrive: 65, compare: 110, winner: 80, move: 120, land: 75, chunk: 80 },
+  slow: { compare: 1800, move: 1100, land: 700, chunk: 620 },
+  normal: { compare: 900, move: 620, land: 340, chunk: 250 },
+  fast: { compare: 180, move: 150, land: 90, chunk: 80 },
 } as const;
 type Speed = keyof typeof SPEEDS;
 type Pt = [number, number];
-type Phase = 'arrive' | 'compare' | 'winner' | 'move' | 'land';
+type Phase = 'compare' | 'move' | 'land';
 
 // The map's camera angle: fitted once on a fixed sample, then frozen.
 const MAP = fitProjection((() => { const next = unlabelledStream(4242); return Array.from({ length: 400 }, () => next()); })());
@@ -72,7 +73,7 @@ interface ActiveStep {
   committed: boolean;
 }
 interface SortRun {
-  kind: 'steps' | 'chunks';
+  kind: 'play' | 'manual' | 'chunks';
   remaining: number;
   total: number;
   paused: boolean;
@@ -86,11 +87,14 @@ interface SortRun {
 
 export function mountCluster(host: HTMLElement) {
   let neurons = 3, startIdx = 0, rate = 0.15;
+  let startMode: 'preset' | 'random' = 'preset';
+  let presetId: StartPresetId = 'good';
   let protos!: Prototypes;
   let next!: () => { pattern: number[]; hidden: number };
   let current!: { pattern: number[]; hidden: number };
   let seen: Seen[] = [];
   let trails: Pt[][] = [];
+  let initial!: Prototypes;
   let reveal = false;
   let speed: Speed = 'normal';
   let active: ActiveStep | null = null;
@@ -98,12 +102,17 @@ export function mountCluster(host: HTMLElement) {
   let anomalyPattern = [...HIDDEN_SHAPES[0].pixels];
   let compressionPattern = [...HIDDEN_SHAPES[0].pixels];
   let pileNames: Array<number | null> = [null, null, null];
+  let colourCount = 8;
+  let extrasOpen = innerWidth > 760;
+  const sunset = sunsetPicture();
+  const quantized = new Map<number, ReturnType<typeof quantizeRgb>>();
   const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function reset() {
-    const seed = STARTS[startIdx];
-    protos = createPrototypes(seed, neurons, rate);
-    next = revealedStream(seed * 31);
+    const seed = RANDOM_STARTS[startIdx];
+    protos = startMode === 'preset' && neurons === 3 ? createStartPreset(presetId, rate) : createPrototypes(seed, neurons, rate);
+    initial = structuredClone(protos);
+    next = revealedStream(startMode === 'preset' ? 93 : seed * 31);
     current = next();
     seen = [];
     trails = protos.weights.map((w) => [project(MAP, w)]);
@@ -124,29 +133,36 @@ export function mountCluster(host: HTMLElement) {
         <div class="led-grid static" id="cluster-input" aria-label="Current pattern"></div>
         <p class="seen-count" id="cluster-seen"></p>
       </div>
-      <div class="bench-weights">
-        <h3>How different?</h3>
+      <div class="bench-weights" data-bench-phase="compare">
+        <h3>1. Who's closest?</h3>
         <p>A score of 3 means the same total squared mismatch as three fully wrong lights. Smallest wins.</p>
         <div class="neurons" id="neurons"></div>
       </div>
-      <div class="bench-result">
-        <h3>Only the winner moves</h3>
+      <div class="bench-result" data-bench-phase="move">
+        <h3>2. Winner moves</h3>
         <div class="rule-formula small">Δw = rate × (light − w)</div>
-        <label for="cluster-rate">How far the winner moves</label>
-        <select id="cluster-rate"><option value=".05">5% · slow drift</option><option value=".15" selected>15% · normal</option><option value=".4">40% · jumpy</option></select>
+        <p class="winner-note">The closest one shifts toward the pattern. Every loser stays put.</p>
         <div class="sort-tally" id="sort-tally" aria-label="Patterns won by each neuron"></div>
       </div>
       <div class="auto-dock cluster-auto">
-        <div class="auto-head"><h3>Animated sorting</h3><p>Run one slowly so I can point at every choice, or let thirty patterns sort themselves at the speed I pick.</p></div>
-        <div class="auto-controls">
-          <button class="lesson-primary" id="cluster-trace">Walk me through one</button>
-          <button class="lesson-secondary" id="cluster-thirty">Show it 30</button>
-          <button class="lesson-secondary" id="cluster-skip">Skip to 150</button>
-          <button class="lesson-secondary" id="cluster-pause" disabled>Pause</button>
-          <button class="lesson-secondary" id="cluster-stop" disabled>Stop</button>
-          <div class="speed" role="group" aria-label="Sorting speed">${(['slow', 'normal', 'fast'] as Speed[]).map((s) => `<button data-cluster-speed="${s}" aria-pressed="${s === speed}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>
+        <div class="auto-head"><h3>Sort one pattern at a time</h3><p>Next step pauses after each phase. Play runs thirty patterns through both phases.</p></div>
+        <div class="phase-rail" id="cluster-phases" aria-label="Two sorting phases">
+          <div data-phase="compare"><b>1</b><span>Who's closest?</span><small>Compare all three</small></div>
+          <i aria-hidden="true">→</i>
+          <div data-phase="move"><b>2</b><span>Winner moves</span><small>Only one changes</small></div>
         </div>
-        <p class="auto-status trace-caption" id="cluster-caption" aria-live="polite">Start with one. I will show the pattern, compare all three neurons, pick the closest, and move only that one.</p>
+        <div class="auto-controls">
+          <button class="lesson-primary" id="cluster-next">Next step</button>
+          <button class="lesson-secondary" id="cluster-play">Play</button>
+          <button class="lesson-secondary" id="cluster-pause" hidden>Pause</button>
+          <button class="lesson-secondary" id="cluster-stop" hidden>Stop</button>
+        </div>
+        <details class="cluster-settings"><summary>Speed, step size and fast-forward</summary><div>
+          <div class="speed" role="group" aria-label="Sorting speed">${(['slow', 'normal', 'fast'] as Speed[]).map((s) => `<button data-cluster-speed="${s}" aria-pressed="${s === speed}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>
+          <label for="cluster-rate">Winner moves</label><select id="cluster-rate"><option value=".05">5% · slow drift</option><option value=".15" selected>15% · normal</option><option value=".4">40% · jumpy</option></select>
+          <button class="lesson-quiet" id="cluster-skip">Fast-forward to 150</button>
+        </div></details>
+        <p class="auto-status trace-caption" id="cluster-caption" aria-live="polite">Next step shows who's closest. The next press moves only that winner.</p>
       </div>
     </section>
   </section>
@@ -156,16 +172,15 @@ export function mountCluster(host: HTMLElement) {
       <div>
         ${chapterHead(2, 'Watch them walk.', 'Every pattern is a small dot, coloured by the neuron that won it. Each big numbered dot is a neuron. Its trail shows how it moved from grey mush toward a pile.')}
         <div class="practice-controls">
-          <button class="lesson-primary" id="cluster-one">Show it one</button>
-          <button class="lesson-secondary" id="cluster-thirty-map">Show it 30</button>
-          <button class="lesson-secondary" id="cluster-skip-map">Skip to 150</button>
-          <button class="lesson-quiet" id="cluster-reset">Start over</button>
+          <button class="lesson-primary" id="cluster-next-map">Next step</button>
+          <button class="lesson-secondary" id="cluster-play-map">Play</button>
         </div>
+        <details class="cluster-settings map-settings"><summary>Fast-forward or start over</summary><div><button class="lesson-quiet" id="cluster-skip-map">Fast-forward to 150</button><button class="lesson-quiet" id="cluster-reset">Start over</button></div></details>
         <p class="map-status" id="map-status" aria-live="polite"></p>
         <button class="lesson-quiet" id="cluster-reveal" aria-pressed="false">Psst, what's actually in the stream?</button>
         <p id="cluster-secret" hidden></p>
         <p class="map-takeaway" id="map-takeaway" hidden><strong>It found the three shapes I hid, and nobody told it they existed.</strong></p>
-        <p class="map-caveat">Honest bit: each pattern is really 16 numbers. This map squashes them down to 2 with PCA, fitted once and frozen. Close on the map roughly means similar, not exactly.</p>
+        <p class="map-caveat"><strong>Roughly who owns what.</strong> The soft tints wrap each neuron's won dots. The real contest happens in 16 dimensions; this flat PCA map is only an approximation.</p>
       </div>
       <div class="map-wrap"><svg class="cluster-map" id="cluster-map" viewBox="0 0 ${W} ${H}" role="img" aria-label="Map of seen patterns and neurons moving toward them"></svg></div>
     </div>
@@ -175,14 +190,19 @@ export function mountCluster(host: HTMLElement) {
     <div class="practice-section">
       <div>
         ${chapterHead(3, 'It can get stuck.', 'I picked three neurons because I knew there were three shapes. It did not figure that out. Even with the right number, where the neurons start matters.')}
-        <div class="stuck-controls">
-          <label for="cluster-count">Neurons</label>
-          <select id="cluster-count"><option value="2">2 neurons</option><option value="3" selected>3 neurons</option><option value="5">5 neurons</option></select>
-          <button class="lesson-secondary" id="cluster-start">New starting point</button>
+        <div class="preset-controls">
+          <label for="cluster-preset">Pick a start I chose on purpose</label>
+          <select id="cluster-preset">${START_PRESETS.map((preset) => `<option value="${preset.id}">${preset.name}</option>`).join('')}</select>
           <button class="lesson-primary" id="cluster-150">Feed it 150 now</button>
         </div>
+        <div class="start-preview" id="start-preview"></div>
+        <p class="preset-note" id="preset-note"></p>
+        <details class="cluster-settings experiment-settings"><summary>Other experiments</summary><div>
+          <label for="cluster-count">Neuron count</label><select id="cluster-count"><option value="2">2 neurons</option><option value="3" selected>3 neurons</option><option value="5">5 neurons</option></select>
+          <button class="lesson-quiet" id="cluster-start">Random new starting point</button>
+        </div></details>
         <div class="diagnosis" id="diagnosis" aria-live="polite"></div>
-        <p class="plot-twist"><strong>What I measured.</strong> 150 patterns each, five starting points. 2 neurons merged two shapes every time. 3 neurons came out clean from my default start, but 4 of the other starts had a neuron that died, merged two shapes or split one. 5 neurons always left 2 or 3 dead. Real k-means code fights this by restarting lots of times and keeping the best run.</p>
+        <p class="plot-twist"><strong>These failures are deliberate.</strong> I use the same 150-pattern stream for each named start, so the only thing I changed is where the neurons began. Real k-means code often restarts and keeps the best run.</p>
       </div>
       <div class="teach-side">
         <h3>Who won what. The checker knows the hidden shapes; the neurons do not.</h3>
@@ -194,7 +214,7 @@ export function mountCluster(host: HTMLElement) {
   <section class="chapter draw-panel" id="un-4"></section>
 
   <section class="chapter cluster-uses" id="un-5">
-    ${chapterHead(5, "What's it good for?", 'Once I have piles of look-alikes, I can flag things that fit no pile, name a whole pile once, or replace a pattern with its pile number.')}
+    ${chapterHead(5, "What's it good for?", 'First, a payoff I can just look at: turn a tiny picture with many colours into the same picture with only a few. Then I can use the piles to flag or name things too.')}
     <div id="use-gate" class="use-gate" aria-live="polite"></div>
     <div id="use-body"></div>
   </section>`;
@@ -225,13 +245,13 @@ export function mountCluster(host: HTMLElement) {
     const sample = active?.sample ?? current;
     $('cluster-input').innerHTML = sample.pattern.map((v) => `<span class="led ${v ? 'on' : ''}"><span></span></span>`).join('');
     const result = active?.step ?? learnCompetitive(protos, sample.pattern);
-    const visible = active && active.phase !== 'arrive';
+    const visible = Boolean(active);
     const wins = winsOf();
     const weights = visualWeights();
     const peak = Math.max(0.001, ...result.distances);
     $('neurons').style.gridTemplateColumns = `repeat(${neurons},minmax(0,1fr))`;
     $('neurons').innerHTML = weights.map((w, k) => {
-      const winner = active && active.phase !== 'arrive' && active.phase !== 'compare' && k === result.winner;
+      const winner = active && k === result.winner;
       const moving = active?.phase === 'move' && k === result.winner;
       return `<div class="neuron ${winner ? 'winner' : ''} ${moving ? 'moving' : ''}" style="--nc:${NEURON_COLORS[k]}">
         ${miniGrid(w, 'bright', neurons > 3 ? '' : 'big')}<span><i class="neuron-dot"></i>N${k + 1}</span>
@@ -240,12 +260,21 @@ export function mountCluster(host: HTMLElement) {
     }).join('');
     $('cluster-seen').textContent = seen.length ? `It has sorted ${seen.length} pattern${seen.length === 1 ? '' : 's'} so far.` : 'It has not sorted anything yet.';
     $('sort-tally').innerHTML = wins.map((n, k) => `<span style="--nc:${NEURON_COLORS[k]}"><i class="neuron-dot"></i>N${k + 1}: <b>${n}</b></span>`).join('');
-    $('arrival-title').textContent = active?.phase === 'land' ? `Pattern ${seen.length} has a pile` : 'A new pattern arrives';
+    $('arrival-title').textContent = active
+      ? active.phase === 'compare' ? `1. Who's closest to pattern ${seen.length + 1}?` : active.phase === 'move' ? '2. Watch the winner move' : `Pattern ${seen.length} has a pile`
+      : 'A new pattern arrives';
+    host.querySelectorAll<HTMLElement>('[data-phase]').forEach((card) => card.classList.toggle('active', Boolean(active) && (card.dataset.phase === (active!.phase === 'land' ? 'move' : active!.phase))));
+    host.querySelectorAll<HTMLElement>('[data-bench-phase]').forEach((panel) => panel.classList.toggle('phase-active', Boolean(active) && (panel.dataset.benchPhase === (active!.phase === 'land' ? 'move' : active!.phase))));
   }
 
   function drawMap() {
     const svg = $('cluster-map') as unknown as SVGSVGElement;
     const visible = seen.slice(-MAX_DOTS);
+    const territoryDots = visible.map((s) => {
+      const [x, y] = toScreen(project(MAP, s.pattern));
+      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="22" fill="${NEURON_COLORS[s.owner]}"/>`;
+    }).join('');
+    const territories = visible.length ? `<defs><filter id="territory-soft"><feGaussianBlur stdDeviation="10"/></filter></defs><g class="map-territories" filter="url(#territory-soft)">${territoryDots}</g><text class="territory-label" x="18" y="26">roughly who owns what</text>` : '';
     const dots = visible.map((s) => {
       const [x, y] = toScreen(project(MAP, s.pattern));
       return reveal
@@ -271,8 +300,8 @@ export function mountCluster(host: HTMLElement) {
       const [x, y] = toScreen(project(MAP, s.pixels));
       return `<g class="map-label"><path d="${markPath(SHAPE_MARKS[h], x - 4, y - 34, 6)}"/><text x="${x + 6}" y="${y - 30}">${s.name}</text></g>`;
     }).join('') : '';
-    svg.innerHTML = `<rect class="map-bg" width="${W}" height="${H}" rx="12"/>${dots}${labels}${incoming}${neuronSvg}
-      ${seen.length ? '' : `<text class="map-empty" x="${W / 2}" y="${H - 22}" text-anchor="middle">All ${neurons} neurons start in the middle as grey mush.</text>`}`;
+    svg.innerHTML = `<rect class="map-bg" width="${W}" height="${H}" rx="12"/>${territories}${dots}${labels}${incoming}${neuronSvg}
+      ${seen.length ? '' : `<text class="map-empty" x="${W / 2}" y="${H - 22}" text-anchor="middle">No territory yet. Feed a pattern to colour the map.</text>`}`;
   }
 
   function drawDiagnosis() {
@@ -299,8 +328,21 @@ export function mountCluster(host: HTMLElement) {
     $('map-takeaway').hidden = !settled;
   }
 
+  function startLabel() {
+    if (startMode === 'random') return `random start ${startIdx + 1}`;
+    return START_PRESETS.find((preset) => preset.id === presetId)!.name.toLowerCase();
+  }
+
+  function drawStartPreview() {
+    const preset = START_PRESETS.find((candidate) => candidate.id === presetId)!;
+    $('start-preview').innerHTML = initial.weights.map((weight, k) => `<div style="--nc:${NEURON_COLORS[k]}"><span><i class="neuron-dot"></i>N${k + 1}</span>${miniGrid(weight, 'bright', 'big')}</div>`).join('');
+    $('preset-note').textContent = startMode === 'preset' ? `${preset.name}. ${preset.note}` : 'This is an ordinary random grey start. It may work or get stuck.';
+    ($('cluster-preset') as HTMLSelectElement).value = presetId;
+    ($('cluster-count') as HTMLSelectElement).value = String(neurons);
+  }
+
   function drawStatus() {
-    $('map-status').textContent = seen.length ? `${seen.length} patterns in · ${neurons} neurons · starting point ${startIdx + 1}` : `${neurons} neurons · starting point ${startIdx + 1} · nothing fed yet`;
+    $('map-status').textContent = seen.length ? `${seen.length} patterns in · ${neurons} neurons · ${startLabel()}` : `${neurons} neurons · ${startLabel()} · nothing fed yet`;
   }
 
   function readyForUses() {
@@ -323,13 +365,27 @@ export function mountCluster(host: HTMLElement) {
     return USE_PRESETS.map((preset, i) => `<button data-${target}-preset="${i}">${miniGrid(preset.pattern)}<span>${preset.name}</span></button>`).join('');
   }
 
+  function paintPicture(id: string, picture: PixelPicture) {
+    const canvas = $(id) as HTMLCanvasElement;
+    const context = canvas.getContext('2d')!;
+    canvas.width = picture.width;
+    canvas.height = picture.height;
+    const image = context.createImageData(picture.width, picture.height);
+    for (let source = 0, target = 0; source < picture.pixels.length; source += 3, target += 4) {
+      image.data[target] = picture.pixels[source]; image.data[target + 1] = picture.pixels[source + 1]; image.data[target + 2] = picture.pixels[source + 2]; image.data[target + 3] = 255;
+    }
+    context.putImageData(image, 0, 0);
+  }
+
   function drawUseCases() {
     const ready = readyForUses();
     $('use-gate').innerHTML = ready
-      ? `<strong>My three piles are ready.</strong><span>Every result below comes from the neurons trained above.</span>`
+      ? `<strong>My three piles are ready.</strong><span>The shape demos use the neurons trained above. The picture uses the same rule again on RGB colours.</span>`
       : `<strong>These neurons are still grey mush, have the wrong number of piles, or got stuck.</strong><span>Give me a clean set of three trained piles first.</span><button class="lesson-primary" id="use-train">Sort 150 first</button>`;
     if (!ready) { $('use-body').innerHTML = ''; $('use-train').onclick = trainForUses; return; }
 
+    let squashed = quantized.get(colourCount);
+    if (!squashed) { squashed = quantizeRgb(sunset, colourCount); quantized.set(colourCount, squashed); }
     const calibration = normalPatterns();
     const threshold = anomalyThreshold(protos, calibration);
     const calibrationInside = calibration.filter((pattern) => nearestDistance(protos, pattern) <= threshold).length;
@@ -343,6 +399,19 @@ export function mountCluster(host: HTMLElement) {
     const wrong = compressionPattern.filter((v, i) => v !== (rebuild[i] >= 0.5 ? 1 : 0)).length;
 
     $('use-body').innerHTML = `
+      <article class="colour-demo">
+        <div class="colour-copy"><h3>Squash a picture</h3><p>Every pixel starts as one RGB colour. I let ${colourCount} colour-neurons compete, then repaint each pixel with its winner.</p></div>
+        <div class="palette-pick" role="group" aria-label="Colours to keep">${[3, 8, 16].map((k) => `<button data-colours="${k}" aria-pressed="${k === colourCount}">${k} colours</button>`).join('')}</div>
+        <div class="picture-pair">
+          <figure><canvas id="sunset-original" aria-label="Original procedural sunset"></canvas><figcaption><strong>Original</strong><span>${squashed.sourceColours.toLocaleString()} colours</span></figcaption></figure>
+          <span aria-hidden="true">→</span>
+          <figure><canvas id="sunset-squashed" aria-label="Sunset reduced to ${squashed.outputColours} colours"></canvas><figcaption><strong>Squashed</strong><span>${squashed.outputColours} colours</span></figcaption></figure>
+        </div>
+        <p class="colour-count"><strong>${squashed.sourceColours.toLocaleString()} colours → ${squashed.outputColours} colours</strong></p>
+        <p class="colour-caption">Same rule as my three neurons, just on colours. GIFs did this.</p>
+      </article>
+
+      <details class="more-uses" id="more-uses" ${extrasOpen ? 'open' : ''}><summary>Three more things piles can do</summary><div>
       <article class="use-demo anomaly-demo">
         <div class="use-copy"><h3>Spot the weirdo</h3><p>If a new pattern is farther from every pile than normal, I flag it for a person to check.</p>
           <p class="use-measure">I measured ${NORMAL_SAMPLE_SIZE} fresh normal patterns. The line is their 95th-percentile nearest distance: <b>${threshold.toFixed(2)}</b>. With ties at the line, ${calibrationInside}/${NORMAL_SAMPLE_SIZE} (${(calibrationInside / NORMAL_SAMPLE_SIZE * 100).toFixed(1)}%) landed on or below it.</p>
@@ -361,11 +430,19 @@ export function mountCluster(host: HTMLElement) {
       </article>
 
       <article class="use-demo compression-demo">
-        <div class="use-copy"><h3>Squash it</h3><p>I can replace sixteen light values with one pile number. To rebuild it, I use that pile's neuron picture.</p>
-          <p class="use-real"><strong>Real uses:</strong> GIFs and old games squash millions of colours into a 256-colour palette by clustering like this. Stores sort customers into a handful of groups. News sites group stories about the same event.</p></div>
+        <div class="use-copy"><h3>Store a pile number</h3><p>I can replace sixteen light values with one pile number. To rebuild it, I use that pile's neuron picture.</p>
+          <p class="use-real"><strong>Other uses:</strong> stores sort customers into a handful of groups. News sites group stories about the same event.</p></div>
         <div class="use-live"><div class="use-presets">${usePresetButtons('compression')}</div><div class="compression-flow"><div><span>Original · 16 lights</span>${miniGrid(compressionPattern, undefined, 'big')}</div><b>→</b><div class="stored-pile"><span>Store</span><strong>Pile ${compressed + 1}</strong><small>number ${compressed} of 0–2</small></div><b>→</b><div><span>Rebuild</span>${miniGrid(rebuild, 'bright', 'big')}</div></div><p class="compression-error">The rebuilt picture gets <strong>${wrong} of 16 lights</strong> wrong after brightness is rounded on or off.</p></div>
-      </article>`;
+      </article>
+      </div></details>`;
 
+    paintPicture('sunset-original', sunset);
+    paintPicture('sunset-squashed', squashed);
+    host.querySelectorAll<HTMLButtonElement>('[data-colours]').forEach((button) => button.onclick = () => {
+      stopRun(false); colourCount = Number(button.dataset.colours); drawUseCases();
+    });
+    const more = $('more-uses') as HTMLDetailsElement;
+    more.ontoggle = () => { extrasOpen = more.open; };
     $('anomaly-grid').innerHTML = anomalyPattern.map((v, i) => `<button class="use-cell ${v ? 'on' : ''}" data-anomaly-cell="${i}" aria-label="Light ${i + 1}" aria-pressed="${Boolean(v)}"><span></span></button>`).join('');
     host.querySelectorAll<HTMLButtonElement>('[data-anomaly-cell]').forEach((button) => button.onclick = () => {
       stopRun(false); const i = Number(button.dataset.anomalyCell); anomalyPattern[i] = 1 - anomalyPattern[i]; drawUseCases();
@@ -382,9 +459,18 @@ export function mountCluster(host: HTMLElement) {
   }
 
   function drawControls() {
-    const running = Boolean(run);
-    $('cluster-pause').toggleAttribute('disabled', !running);
-    $('cluster-stop').toggleAttribute('disabled', !running);
+    const manualCompare = run?.kind === 'manual' && active?.phase === 'compare';
+    const manualMoving = run?.kind === 'manual' && active?.phase !== 'compare';
+    const automatic = Boolean(run && run.kind !== 'manual');
+    for (const id of ['cluster-next', 'cluster-next-map']) {
+      const button = $(id) as HTMLButtonElement;
+      button.hidden = automatic || Boolean(manualMoving);
+      button.disabled = Boolean(manualMoving);
+      button.textContent = 'Next step';
+    }
+    for (const id of ['cluster-play', 'cluster-play-map']) $(id).hidden = Boolean(run);
+    $('cluster-pause').hidden = !automatic;
+    $('cluster-stop').hidden = !run;
     $('cluster-pause').textContent = run?.paused ? 'Resume' : 'Pause';
     host.querySelectorAll<HTMLButtonElement>('[data-cluster-speed]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.clusterSpeed === speed)));
   }
@@ -394,6 +480,7 @@ export function mountCluster(host: HTMLElement) {
     drawMap();
     drawDiagnosis();
     drawStatus();
+    drawStartPreview();
     drawControls();
     drawTest.refresh();
     if (includeUses) drawUseCases();
@@ -446,9 +533,9 @@ export function mountCluster(host: HTMLElement) {
       run.moving = false;
       commitActive();
       active.phase = 'land';
-      caption(`N${active.step.winner + 1}'s dot lands in pile ${active.step.winner + 1}. ${seen.length} patterns sorted now.`);
+      caption(`Winner moved. N${active.step.winner + 1}'s dot lands in pile ${active.step.winner + 1}. ${seen.length} patterns sorted now.`);
       drawAll();
-      wait(SPEEDS[speed].land, finishAnimatedStep);
+      wait(SPEEDS[speed].land, run.kind === 'manual' ? finishRun : finishAnimatedStep);
     };
     run.raf = requestAnimationFrame(frame);
   }
@@ -458,39 +545,42 @@ export function mountCluster(host: HTMLElement) {
     active = null;
     run.remaining--;
     if (run.remaining <= 0) { finishRun(); return; }
-    beginAnimatedStep();
+    beginPlayedStep();
   }
 
-  function beginAnimatedStep() {
+  function prepareComparison() {
     if (!run) return;
     const step = learnCompetitive(protos, current.pattern);
     active = {
       sample: { pattern: [...current.pattern], hidden: current.hidden }, step,
       from: project(MAP, step.before.weights[step.winner]), to: project(MAP, step.after.weights[step.winner]), dot: project(MAP, current.pattern),
-      phase: 'arrive', u: 0, committed: false,
+      phase: 'compare', u: 0, committed: false,
     };
-    const done = run.total - run.remaining + 1;
-    caption(`Pattern ${done} of ${run.total} arrives. It has no name. First I compare it with every neuron.`);
+    caption(`1. Who's closest? ${step.distances.map((d, k) => `N${k + 1} is ${lightsOff(d)}`).join(' · ')}. N${step.winner + 1} is smallest, so it wins.`);
     drawAll(false);
-    wait(SPEEDS[speed].arrive, () => {
-      if (!run || !active) return;
-      active.phase = 'compare';
-      caption(`How different? ${active.step.distances.map((d, k) => `N${k + 1} is ${lightsOff(d)}`).join(' · ')}. Smallest wins.`);
-      drawAll(false);
-      wait(SPEEDS[speed].compare, () => {
-        if (!run || !active) return;
-        active.phase = 'winner';
-        caption(`N${active.step.winner + 1} is closest, so it wins. The other ${neurons - 1} neurons do not move.`);
-        drawAll(false);
-        wait(SPEEDS[speed].winner, () => {
-          if (!run || !active) return;
-          active.phase = 'move';
-          caption(`N${active.step.winner + 1} was closest, so only N${active.step.winner + 1} moves, ${Math.round(protos.rate * 100)}% of the way toward it.`);
-          drawAll(false);
-          animateMove();
-        });
-      });
-    });
+  }
+
+  function beginWinnerMove() {
+    if (!run || !active) return;
+    active.phase = 'move';
+    caption(`2. Winner moves. N${active.step.winner + 1} shifts ${Math.round(protos.rate * 100)}% toward the pattern. Every other neuron stays put.`);
+    drawAll(false);
+    animateMove();
+  }
+
+  function beginPlayedStep() {
+    prepareComparison();
+    wait(SPEEDS[speed].compare, beginWinnerMove);
+  }
+
+  function advanceManual() {
+    if (run && run.kind !== 'manual') stopRun(false);
+    if (!run) {
+      run = { kind: 'manual', remaining: 1, total: 1, paused: false, timer: 0, raf: 0, waitStarted: 0, waitRemaining: 0, nextAction: null, moving: false };
+      prepareComparison();
+      return;
+    }
+    if (active?.phase === 'compare') beginWinnerMove();
   }
 
   function feedInstant(n: number) {
@@ -526,15 +616,16 @@ export function mountCluster(host: HTMLElement) {
     active = null;
     caption(kind === 'chunks'
       ? `At ${seen.length} patterns. The fast-forward still used the same closest-wins rule, ten visible patterns at a time.`
-      : `Done. ${seen.length} patterns sorted. Each one moved one winner and left every loser alone.`);
+      : kind === 'manual' ? `That pattern is sorted. Next step starts another with “Who's closest?”`
+        : `Done. ${seen.length} patterns sorted. Each one used the same two phases.`);
     drawAll();
   }
 
   function startAnimated(count: number) {
     stopRun(false);
-    run = { kind: 'steps', remaining: count, total: count, paused: false, timer: 0, raf: 0, waitStarted: 0, waitRemaining: 0, nextAction: null, moving: false };
+    run = { kind: 'play', remaining: count, total: count, paused: false, timer: 0, raf: 0, waitStarted: 0, waitRemaining: 0, nextAction: null, moving: false };
     drawControls();
-    beginAnimatedStep();
+    beginPlayedStep();
   }
 
   function startSkip() {
@@ -576,6 +667,8 @@ export function mountCluster(host: HTMLElement) {
     stopRun(false);
     neurons = 3;
     startIdx = 0;
+    startMode = 'preset';
+    presetId = 'good';
     rate = 0.15;
     reset();
     ($('cluster-count') as HTMLSelectElement).value = '3';
@@ -586,19 +679,21 @@ export function mountCluster(host: HTMLElement) {
     chunkTick();
   }
 
-  $('cluster-trace').onclick = () => startAnimated(1);
-  $('cluster-one').onclick = () => startAnimated(1);
-  $('cluster-thirty').onclick = () => startAnimated(30);
-  $('cluster-thirty-map').onclick = () => startAnimated(30);
+  $('cluster-next').onclick = advanceManual;
+  $('cluster-next-map').onclick = advanceManual;
+  $('cluster-play').onclick = () => startAnimated(30);
+  $('cluster-play-map').onclick = () => startAnimated(30);
   $('cluster-skip').onclick = startSkip;
   $('cluster-skip-map').onclick = startSkip;
   $('cluster-pause').onclick = pauseRun;
   $('cluster-stop').onclick = () => stopRun(true);
   host.querySelectorAll<HTMLButtonElement>('[data-cluster-speed]').forEach((button) => button.onclick = () => {
+    stopRun(false);
     speed = button.dataset.clusterSpeed as Speed;
     drawControls();
     caption(`${button.textContent} speed selected. The next stage uses it.`);
   });
+  host.querySelectorAll<HTMLElement>('.cluster-settings summary').forEach((summary) => summary.onclick = () => stopRun(false));
   $('cluster-rate').onchange = (e) => {
     stopRun(false);
     rate = Number((e.target as HTMLSelectElement).value);
@@ -606,14 +701,22 @@ export function mountCluster(host: HTMLElement) {
     caption(`The winner will now move ${Math.round(rate * 100)}% toward each pattern.`);
     drawAll();
   };
+  $('cluster-preset').onchange = (e) => {
+    presetId = (e.target as HTMLSelectElement).value as StartPresetId;
+    startMode = 'preset';
+    neurons = 3;
+    restart(`${START_PRESETS.find((preset) => preset.id === presetId)!.name}. Feed the same 150 patterns and watch what that start causes.`);
+  };
   $('cluster-count').onchange = (e) => {
     neurons = Number((e.target as HTMLSelectElement).value);
-    restart(`Fresh start with ${neurons} neurons, so it can make ${neurons} piles.`);
+    startMode = 'random';
+    restart(`Fresh random start with ${neurons} neurons, so it can make ${neurons} piles.`);
   };
-  $('cluster-start').onclick = () => { startIdx = (startIdx + 1) % STARTS.length; restart('New starting point. Grey mush again, with slightly different brightness.'); };
+  $('cluster-start').onclick = () => { startMode = 'random'; startIdx = (startIdx + 1) % RANDOM_STARTS.length; restart('Random new starting point. Grey mush again, with slightly different brightness.'); };
   $('cluster-reset').onclick = () => restart('Fresh start. Grey mush again.');
   $('cluster-150').onclick = () => {
     stopRun(false);
+    reset();
     feedInstant(150);
     caption(`Fed it 150 now. ${seen.length} patterns are sorted.`);
     drawAll();
@@ -644,7 +747,7 @@ export function mountCluster(host: HTMLElement) {
   Object.assign(window, {
     clusterLab: {
       snapshot: () => ({
-        protos: structuredClone(protos), neurons, start: STARTS[startIdx], seen: seen.length, wins: winsOf(), current: [...current.pattern], speed,
+        protos: structuredClone(protos), neurons, start: startLabel(), seen: seen.length, wins: winsOf(), current: [...current.pattern], speed,
         carving: carving(seen.map((s) => s.owner), seen.map((s) => s.hidden), neurons), drawing: drawTest.pattern(), readyForUses: readyForUses(),
       }),
     },
