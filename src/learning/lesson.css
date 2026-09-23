@@ -404,6 +404,31 @@
 .cat-train{font-size:14px;line-height:1.75;color:#4d5f45;max-width:80ch}
 
 @media(max-width:1100px){.machine-body{grid-template-columns:auto auto minmax(0,1fr);--cell:38px}}
+/* roomier machine on big screens */
+@media(min-width:1280px){
+  .machine{padding:0 32px 32px}
+  .needle-bar{margin:0 -32px 26px;padding:16px 32px;gap:10px 24px}
+  .needle-read strong{font-size:40px}
+  .verdict{padding:12px 18px}.verdict b{font-size:28px}.verdict span{font-size:16px}
+  .machine-body{--cell:56px;gap:32px}
+  .m-grid{gap:10px;padding:14px;border-radius:16px}
+  .m-panel h3{font-size:15px;margin-bottom:12px}
+  .m-knob b{font-size:14px}
+  .m-side{gap:18px;max-width:none}
+  .tuner{gap:12px}
+  .tune{padding:8px 8px 8px 14px;gap:8px}.tune span{font-size:14px}.tune output{font-size:18px;min-width:34px}
+  .step{width:44px;height:44px}
+  .teach-row{gap:12px}.teach{min-height:56px;font-size:16px}
+  .machine-caption{font-size:15px;line-height:1.65}
+  .needle-math{font-size:13px}
+  .machine-tools{gap:8px}.machine-tools button{min-height:44px;font-size:13px;padding:6px 12px}
+  .auto-dock{margin-top:32px;padding-top:28px;gap:18px}
+  .auto-head p{font-size:15px}
+  .pair-chips{grid-template-columns:repeat(3,minmax(0,260px));gap:12px}
+  .auto-controls{max-width:804px}
+  .pair-chips button{padding:12px 14px}
+  .pair-chips .chip-label{font-size:13px}
+}
 @media(max-width:900px){.machine-body{grid-template-columns:auto auto}.m-side{grid-column:1/-1}.machine-after{grid-template-columns:1fr;gap:20px}.cat-facts{grid-template-columns:1fr}.cat-trick{grid-template-columns:1fr}.cnn-flow{grid-template-columns:repeat(3,minmax(0,1fr))}.cnn-flow>div:nth-child(4)::before{display:none}}
 @media(max-width:640px){
   .machine{margin:0 -10px 24px;padding:0 10px 14px;border-radius:14px}
