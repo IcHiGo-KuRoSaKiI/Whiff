@@ -43,6 +43,8 @@ export interface FlyView {
   id: string; name: string; color: string;
   x: number; y: number; z: number; heading: number; speed: number; airborne: boolean;
   behavior: Behavior; feedingProgress: number; meals: number; hunger: number;
+  /** Energy spent moving so far (walking is cheap, flying costs more). */
+  energy: number;
   valueA: number; valueB: number; crowdValue: number;
 }
 export interface ScentMark { x: number; z: number; strength: number; }
