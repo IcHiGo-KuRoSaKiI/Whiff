@@ -13,6 +13,7 @@ const FLY_TURN = 2.4;
 const CLIMB_SPEED = 2;
 const TAKEOFF_VY = 1.6;
 const LAND_VY = 1.8;
+const SINK = 0.7;
 const MIN_AIRTIME = 0.35; // s before a fly can touch down again
 
 export interface Body {
@@ -35,7 +36,8 @@ export function stepBody(b: Body, act: Action, dt: number, ground = 0): number {
     b.heading += turn * FLY_TURN * dt;
     const targetSpeed = FLY_SPEED * (0.35 + 0.65 * thrust);
     b.speed += (targetSpeed - b.speed) * Math.min(1, 3 * dt);
-    const targetVy = fly < -0.3 ? -LAND_VY : climb * CLIMB_SPEED;
+    // Gravity: hovering takes effort. A fly that isn't pushing up sinks slowly and lands.
+    const targetVy = fly < -0.3 ? -LAND_VY : climb * CLIMB_SPEED - SINK;
     b.vy += (targetVy - b.vy) * Math.min(1, 4 * dt);
     b.y += b.vy * dt;
     if (b.y > CEILING) { b.y = CEILING; b.vy = Math.min(0, b.vy); }

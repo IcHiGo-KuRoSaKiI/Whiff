@@ -22,17 +22,17 @@ export function groundAt(blocks: readonly TerrainBlock[], x: number, z: number):
 
 /**
  * Stops a body that just moved into a block it is too low to get onto:
- * back to where it was, heading reflected off the face it hit. Returns true
- * on a bump (the fly feels that as touch).
+ * back to where it was, heading unchanged. Returns true on a bump (the fly
+ * feels that as touch).
  */
 export function blockTerrain(blocks: readonly TerrainBlock[], b: Body, prevX: number, prevZ: number, radius: number): boolean {
   let bumped = false;
   for (const t of blocks) {
     if (b.y + STEP_UP >= t.h || !inside(t, b.x, b.z, radius)) continue;
     if (inside(t, prevX, prevZ, radius)) continue; // already overlapping (e.g. spawned there): let it walk out
-    const crossedX = Math.abs(prevX - t.x) > t.w / 2 + radius;
+    // Stop at the face, still facing it (a body pressing a wall doesn't spin around).
+    // Touch tells the brain; turning away or going up is the brain's call.
     b.x = prevX; b.z = prevZ;
-    b.heading = crossedX ? -b.heading : Math.PI - b.heading;
     bumped = true;
   }
   return bumped;

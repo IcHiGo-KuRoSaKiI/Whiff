@@ -35,11 +35,12 @@ export function runEpisode(params: ArrayLike<number>, seed: number, seconds = ST
   const r = rngFrom(seed * 7919 + 13);
   const withTerrain = isTerrainWorld(seed, stage, forceTerrain);
   const flies = stage >= 2 ? 2 + Math.floor(r() * 5) : 1 + Math.floor(r() * 3);
-  // A mesa 6–11 units from the first fly's start, 1.4–2.4 tall (walkers step up at most 0.35).
+  // A mesa 6–11 units from the first fly's start.
   let mesa: TerrainBlock | null = null;
   if (withTerrain) {
     const a = r() * Math.PI * 2, d = 6 + r() * 5, w = 4 + r() * 2.5, dd = 4 + r() * 2.5;
-    mesa = { kind: 'mesa', x: Math.max(-12, Math.min(12, Math.cos(a) * d)), z: Math.max(-12, Math.min(12, 3 + Math.sin(a) * d)), w, d: dd, h: 1.4 + r() * 1 };
+    // Heights 0.5–2.2: all unwalkable (walkers step up 0.35 at most), low ones need only a hop (a natural curriculum).
+    mesa = { kind: 'mesa', x: Math.max(-12, Math.min(12, Math.cos(a) * d)), z: Math.max(-12, Math.min(12, 3 + Math.sin(a) * d)), w, d: dd, h: 0.5 + r() * 1.7 };
   }
   const lab = createLab(seed, { flies, policy: params, regrow: true, terrain: mesa ? [mesa] : [] });
   const rewarded = r() < 0.5 ? 'A' : 'B';
