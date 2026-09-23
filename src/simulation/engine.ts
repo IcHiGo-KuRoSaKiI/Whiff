@@ -80,6 +80,18 @@ const CVA_MARK_TAU = 30; // seconds
 const MAX_MARKS = 40;
 const FOLLOW_WINDOW = 20; // "ate where X had just eaten" if X ate there within this many seconds
 const CROWD_PAIR_COOLDOWN = 1.5;
+// Seeing other flies: nearest one within this range (crude compound-eye vision, not occluded by terrain).
+const SIGHT_RANGE = 6;
+// Lunge: a physical shove, loosely after the lunging/fencing males do over food (Chan & Kravitz 2007).
+// Whether it ever pays is left to training; it always costs energy.
+const LUNGE_THRESHOLD = 0.5;
+const LUNGE_REACH = 1.0;
+const LUNGE_SHOVE = 1.0;
+const LUNGE_ENERGY = 0.3;
+const LUNGE_COOLDOWN = 1.0;
+// Trailing: within 2 units behind a moving fly, continuously, for 2 s = one "trailed" bout.
+const TRAIL_RANGE = 2;
+const TRAIL_BOUT = 2;
 
 // --- Placeable world items -------------------------------------------------
 const MAX_ITEMS = 16;
@@ -163,6 +175,10 @@ interface Fly {
   cooldownRemaining: number;
   eatingFrom: Dish | null;
   last: { prediction: number; error: number; reward: number };
+  lungeCooldown: number;
+  lunges: number;
+  lungeHits: number;
+  knockOffs: number;
 }
 
 class Lab implements LabEngine {
@@ -190,6 +206,8 @@ class Lab implements LabEngine {
   private lastFeeder = new Map<Dish, { fly: string; time: number }>();
   private relations = new Map<string, Relation>();
   private crowdCooldown = new Map<string, number>();
+  private trailTime = new Map<string, number>();
+  private recentLunges: { x: number; z: number; time: number; hit: boolean }[] = [];
   private regrowClock = 0;
   private terrain: TerrainBlock[] = [];
 
@@ -232,7 +250,7 @@ class Lab implements LabEngine {
       id: `fly-${this.nextFlyId++}`, slot, name, color,
       body: { x: 0, y: 0, z: 0, heading: 0, speed: 0, vy: 0, airborne: false, airtime: 0 },
       mb: new MushroomBody(WIRING, this.kcFraction),
-      action: [0, 0, 0, 0],
+      action: [0, 0, 0, 0, 0],
       obs: new Float32Array(OBS_SIZE),
       brainClock: 0, prevValue: 0,
       sensors: { left: [0, 0], right: [0, 0], crowd: [0, 0] },
@@ -241,6 +259,7 @@ class Lab implements LabEngine {
       touch: 0, hunger: 0.6, energy: 0, meals: 0, encounters: 0, trial: 0, history: [],
       conditionExposures: 0, behavior: 'exploring', stopRemaining: 0, stopTotal: 0,
       cooldownRemaining: 0, eatingFrom: null, last: { prediction: 0, error: 0, reward: 0 },
+      lungeCooldown: 0, lunges: 0, lungeHits: 0, knockOffs: 0,
     };
     this.flies.push(fly);
     this.sendHome(fly);
@@ -258,6 +277,7 @@ class Lab implements LabEngine {
     this.flies = this.flies.filter((f) => f !== fly);
     fly.eatingFrom = null;
     for (const key of [...this.relations.keys()]) if (key.split('>').includes(id)) this.relations.delete(key);
+    for (const key of [...this.trailTime.keys()]) if (key.split('>').includes(id)) this.trailTime.delete(key);
     if (this.selected === id) this.selected = this.flies[0].id;
     this.lastEvent = `${fly.name} left the room.`;
     return true;
@@ -395,6 +415,17 @@ class Lab implements LabEngine {
     o[15] = cva / (cva + 0.25);
     // New sense: is the ground in front higher (a wall or mesa edge) or lower (a drop)?
     o[16] = clamp((this.ground(b.x + fwdX * 1.2, b.z + fwdZ * 1.2) - here) / 2, -1, 1);
+    // Seeing the nearest other fly: how close, which side, and whether it's eating.
+    let nearest: Fly | null = null, nd = SIGHT_RANGE, nSide = 0;
+    for (const other of this.flies) {
+      if (other === fly) continue;
+      const dx = other.body.x - b.x, dy = other.body.y - b.y, dz = other.body.z - b.z;
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (d < nd && d > 1e-6) { nd = d; nearest = other; nSide = (dx * fwdZ - dz * fwdX) / d; }
+    }
+    o[17] = nearest ? 1 - nd / SIGHT_RANGE : 0;
+    o[18] = nearest ? nSide : 0;
+    o[19] = nearest && nearest.behavior === 'feeding' ? 1 : 0;
     fly.prevValue = mean;
     return o;
   }
@@ -466,7 +497,7 @@ class Lab implements LabEngine {
       this.depositMark(dish.x, dish.z);
       const prev = this.lastFeeder.get(dish);
       if (prev && prev.fly !== fly.id && this.time - prev.time <= FOLLOW_WINDOW && this.flies.some((f) => f.id === prev.fly)) {
-        this.relation(fly.id, prev.fly).followed += 1;
+        this.relation(fly.id, prev.fly).ateAfter += 1;
       }
       this.lastFeeder.set(dish, { fly: fly.id, time: this.time });
       this.lastEvent = `${fly.name} · Contact with odour ${odor} (rewarded odour): fed, reward ${reward.toFixed(2)}, prediction error ${(reward - prediction).toFixed(3)}.`;
@@ -484,10 +515,58 @@ class Lab implements LabEngine {
     if (this.marks.length > MAX_MARKS) this.marks.shift();
   }
 
+  /**
+   * A lunge is physics plus a cost: the nearest fly in front within reach gets
+   * shoved back; if it was eating, it's knocked off the dish. Nothing decides
+   * *when* to lunge except the movement network's lunge output.
+   */
+  private lunge(fly: Fly): void {
+    fly.lungeCooldown = LUNGE_COOLDOWN;
+    fly.energy += LUNGE_ENERGY;
+    fly.lunges += 1;
+    const b = fly.body, fx = Math.sin(b.heading), fz = Math.cos(b.heading);
+    let target: Fly | null = null, best = LUNGE_REACH;
+    for (const other of this.flies) {
+      if (other === fly || other.body.airborne) continue;
+      const dx = other.body.x - b.x, dz = other.body.z - b.z, d = Math.hypot(dx, dz);
+      if (d < best && d > 1e-6 && (dx * fx + dz * fz) / d > 0.5 && Math.abs(other.body.y - b.y) < 0.5) { best = d; target = other; }
+    }
+    this.recentLunges.push({ x: b.x + fx * 0.5, z: b.z + fz * 0.5, time: this.time, hit: !!target });
+    if (!target) return;
+    fly.lungeHits += 1;
+    const t = target.body, dx = t.x - b.x, dz = t.z - b.z, d = Math.hypot(dx, dz) || 1;
+    const px = t.x, pz = t.z;
+    t.x += (dx / d) * LUNGE_SHOVE; t.z += (dz / d) * LUNGE_SHOVE;
+    applyWalls(t);
+    if (this.terrain.length) blockTerrain(this.terrain, t, px, pz, FLY_RADIUS);
+    target.touch = 1;
+    if (target.stopRemaining > 0) {
+      target.stopRemaining = 0; target.stopTotal = 0; target.behavior = 'exploring';
+      target.eatingFrom = null; target.cooldownRemaining = CONTACT_COOLDOWN;
+      fly.knockOffs += 1;
+    }
+    this.relation(fly.id, target.id).fought += 1;
+  }
+
+  /** Counts trailing bouts: A within 2 units behind a moving B, continuously for 2 s. Measured, never steered. */
+  private countTrailing(dt: number): void {
+    for (const a of this.flies) for (const bFly of this.flies) {
+      if (a === bFly) continue;
+      const key = `${a.id}>${bFly.id}`, B = bFly.body, A = a.body;
+      const dx = A.x - B.x, dz = A.z - B.z, d = Math.hypot(dx, dz);
+      const behind = B.speed > 0.3 && d < TRAIL_RANGE && d > 1e-6 && (dx * Math.sin(B.heading) + dz * Math.cos(B.heading)) / d < -0.5;
+      const prev = this.trailTime.get(key) ?? 0;
+      if (!behind) { if (prev) this.trailTime.delete(key); continue; }
+      const now = prev + dt;
+      this.trailTime.set(key, now);
+      if (prev < TRAIL_BOUT && now >= TRAIL_BOUT) this.relation(a.id, bFly.id).trailed += 1;
+    }
+  }
+
   private relation(from: string, to: string): Relation {
     const key = `${from}>${to}`;
     let r = this.relations.get(key);
-    if (!r) { r = { from, to, followed: 0, crowded: 0 }; this.relations.set(key, r); }
+    if (!r) { r = { from, to, ateAfter: 0, bumped: 0, trailed: 0, fought: 0 }; this.relations.set(key, r); }
     return r;
   }
 
@@ -542,7 +621,7 @@ class Lab implements LabEngine {
           const key = `${bumper.id}>${eater.id}`;
           if ((this.crowdCooldown.get(key) ?? 0) > this.time) return;
           this.crowdCooldown.set(key, this.time + CROWD_PAIR_COOLDOWN);
-          this.relation(bumper.id, eater.id).crowded += 1;
+          this.relation(bumper.id, eater.id).bumped += 1;
         };
         if (cHolds && !aHolds) noteCrowd(a, c);
         if (aHolds && !cHolds) noteCrowd(c, a);
@@ -605,10 +684,16 @@ class Lab implements LabEngine {
         else if (b.y < g) b.y = g;
       }
       this.applyRockCollisions(fly);
+      if (fly.lungeCooldown > 0) fly.lungeCooldown = Math.max(0, fly.lungeCooldown - clampedDt);
+      if (fly.action[4] > LUNGE_THRESHOLD && fly.lungeCooldown <= 0 && !b.airborne) this.lunge(fly);
     }
     this.applyFlyCollisions();
-    // Shoves from other flies must not lift anyone onto terrain either.
-    if (this.terrain.length) for (const fly of this.flies) {
+    this.countTrailing(clampedDt);
+    this.recentLunges = this.recentLunges.filter((l) => this.time - l.time < 0.6);
+    // Shoves from other flies must not push anyone through a wall or onto terrain.
+    for (const fly of this.flies) {
+      applyWalls(fly.body);
+      if (!this.terrain.length) continue;
       const b = fly.body;
       if (blockTerrain(this.terrain, b, b.x, b.z, FLY_RADIUS)) fly.touch = 1;
       if (!b.airborne && fly.stopRemaining <= 0) b.y = this.ground(b.x, b.z);
@@ -643,7 +728,7 @@ class Lab implements LabEngine {
       crowdValue: fly.learned[2],
       kcActive: fly.kcActive,
       mbon: { ...fly.valence },
-      motor: [...fly.action] as [number, number, number, number],
+      motor: [...fly.action] as [number, number, number, number, number],
     };
   }
 
@@ -655,6 +740,7 @@ class Lab implements LabEngine {
       behavior: fly.behavior,
       feedingProgress: fly.stopTotal > 0 ? clamp((fly.stopTotal - fly.stopRemaining) / fly.stopTotal, 0, 1) : 0,
       meals: fly.meals, hunger: fly.hunger, energy: fly.energy,
+      lunges: fly.lunges, lungeHits: fly.lungeHits, knockOffs: fly.knockOffs,
       valueA: fly.learned[0], valueB: fly.learned[1], crowdValue: fly.learned[2],
     };
   }
@@ -685,6 +771,7 @@ class Lab implements LabEngine {
       marks: this.marks.map((m) => ({ ...m })),
       relations: [...this.relations.values()].filter((r) => ids.has(r.from) && ids.has(r.to)).map((r) => ({ ...r })),
       terrain: this.terrain.map((t) => ({ ...t })),
+      lunges: this.recentLunges.map((l) => ({ ...l })),
     };
   }
 

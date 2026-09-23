@@ -75,6 +75,7 @@ export class FlyWorld {
   /** names = fly names + compact dish counts (+ selected/hovered/close-up object labels); all = everything; off = selected only. */
   private labelMode: 'names' | 'all' | 'off' = 'all';
   private hoveredItem: string | null = null;
+  private flashes: THREE.Mesh[] = [];
   private terrainKey = '';
   private terrainMeshes: THREE.Mesh[] = [];
   private blocks: TerrainBlock[] = [];
@@ -308,6 +309,15 @@ export class FlyWorld {
   update(s: Snapshot, realTime: number) {
     this.adaptResolution();
     this.syncTerrain(s.terrain ?? []);
+    // A tiny flash where a lunge happened (red if it hit someone).
+    const lunges = s.lunges ?? [];
+    while (this.flashes.length < lunges.length) { const m = new THREE.Mesh(new THREE.RingGeometry(.25, .42, 24), new THREE.MeshBasicMaterial({ color: 0xc0553d, transparent: true, depthWrite: false, side: THREE.DoubleSide })); m.rotation.x = -Math.PI / 2; this.scene.add(m); this.flashes.push(m); }
+    this.flashes.forEach((m, i) => {
+      const l = lunges[i]; m.visible = !!l; if (!l) return;
+      const age = Math.max(0, s.time - l.time) / .6;
+      m.position.set(l.x, this.g(l.x, l.z) + .12, l.z); m.scale.setScalar(1 + age * 2.2);
+      const mm = m.material as THREE.MeshBasicMaterial; mm.opacity = .9 * (1 - age); mm.color.set(l.hit ? 0xc0553d : 0xb9a37a);
+    });
     this.syncItems(s.items);
     const selected = s.items.find(it => it.uid === this.selectedItem); this.selectionRing.visible = !!selected; if (selected) this.selectionRing.position.set(selected.x, .13, selected.z);
     this.snapshot = s;

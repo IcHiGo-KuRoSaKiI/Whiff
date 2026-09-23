@@ -1,5 +1,5 @@
 /**
- * The movement network: a small artificial neural network (16 → 16 → 4,
+ * The movement network: a small artificial neural network (20 → 16 → 5,
  * tanh, plus direct input→output connections) that turns what one fly senses into what its body does. It is NOT
  * fly wiring. It was trained offline by evolution strategies on this same
  * engine (scripts/train-policy.ts), rewarded only for food eaten minus
@@ -9,9 +9,9 @@
  * source identities, no reward assignment ever reach it.
  */
 
-export const OBS_SIZE = 17;
+export const OBS_SIZE = 20;
 export const HIDDEN = 16;
-export const ACT_SIZE = 4;
+export const ACT_SIZE = 5;
 // Layout: W1 [HIDDEN×OBS], b1 [HIDDEN], W2 [ACT×HIDDEN], skip [ACT×OBS], b2 [ACT].
 export const PARAM_COUNT = OBS_SIZE * HIDDEN + HIDDEN + HIDDEN * ACT_SIZE + ACT_SIZE * OBS_SIZE + ACT_SIZE;
 
@@ -21,10 +21,11 @@ export const OBS_NAMES = [
   'fly ahead', 'fly right', 'fly behind', 'fly left', 'touch',
   'height above ground', 'climb speed', 'in the air', 'hunger', 'speed', 'fly smell',
   'ground ahead (up = +)',
+  'nearest fly (close = 1)', 'nearest fly side (right − left)', 'nearest fly is eating',
 ] as const;
 
-/** [turn −1..1, thrust 0..1, climb −1..1, fly intent −1..1] */
-export type Action = [number, number, number, number];
+/** [turn −1..1, thrust 0..1, climb −1..1, fly intent −1..1, lunge −1..1] */
+export type Action = [number, number, number, number, number];
 
 export class MovementPolicy {
   private readonly params: Float32Array;
@@ -36,7 +37,7 @@ export class MovementPolicy {
   }
 
   /** Pure function of the observation. Writes into `out` and returns it. */
-  act(obs: ArrayLike<number>, out: Action = [0, 0, 0, 0]): Action {
+  act(obs: ArrayLike<number>, out: Action = [0, 0, 0, 0, 0]): Action {
     const p = this.params;
     let o = 0;
     for (let h = 0; h < HIDDEN; h++) {

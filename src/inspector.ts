@@ -78,13 +78,13 @@ export class BrainInspector {
       const wv=Math.max(-1,Math.min(1,v))*70;c.fillStyle=v>=0?colors.approach:colors.avoid;c.fillRect(wv>=0?74:74+wv,y,Math.abs(wv),8);
     });
     this.zones.push({x:0,y:150,w:150,h:50,text:()=>`What the smell here means to this fly, per antenna: ${s.brain.outputs.map(v=>v.toFixed(2)).join(' / ')}. 0 = means nothing yet.`});
-    const motor=s.brain.motor,names=['turn','thrust','climb','fly'];
+    const motor=s.brain.motor,names=['turn','thrust','climb','fly','lunge'];
     names.forEach((n,i)=>{
-      const y=166+i*14,v=i===1?motor[i]*2-1:motor[i];
+      const y=164+i*12,v=i===1?motor[i]*2-1:motor[i];
       c.fillStyle=colors.ink;c.fillText(n,160,y+7);c.fillStyle='#e3e8da';c.fillRect(196,y,118,8);c.fillStyle='#b9c2ae';c.fillRect(255,y-1,1,10);
       const wv=Math.max(-1,Math.min(1,v))*59;c.fillStyle=colors.green;c.fillRect(wv>=0?255:255+wv,y,Math.abs(wv),8);
     });
-    this.zones.push({x:156,y:150,w:164,h:80,text:()=>`A small artificial network (not fly wiring) turns the fly's senses into turn / thrust / climb / fly-or-land. It learned that from reward only. Right now: ${motor.map(v=>v.toFixed(2)).join(', ')}.`});
+    this.zones.push({x:156,y:150,w:164,h:80,text:()=>`A small artificial network (not fly wiring) turns the fly's senses into turn / thrust / climb / fly-or-land / lunge (a lunge fires above 0.5). It learned that from reward only. Right now: ${motor.map(v=>v.toFixed(2)).join(', ')}.`});
     c.fillStyle=colors.ink;c.fillText(`${s.fly.airborne?'flying':'walking'} · ${s.fly.y.toFixed(1)} up`,4,212);
   }
   private packet(x0:number,y0:number,x1:number,y1:number,x2:number,y2:number,x3:number,y3:number,t:number,activity:number,color:string){

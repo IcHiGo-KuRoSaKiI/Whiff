@@ -36,8 +36,8 @@ export interface BrainState {
   kcActive: number;
   /** Summed output-neuron drive split by the valence their dopamine teachers give them. */
   mbon: { approach: number; avoid: number };
-  /** Last movement-network output: [turn, thrust, climb, fly intent]. */
-  motor: [number, number, number, number];
+  /** Last movement-network output: [turn, thrust, climb, fly intent, lunge]. */
+  motor: [number, number, number, number, number];
 }
 export interface LearningPoint { trial: number; a: number; b: number; reward: number; }
 export type Behavior = 'exploring' | 'feeding' | 'tasting';
@@ -47,11 +47,16 @@ export interface FlyView {
   behavior: Behavior; feedingProgress: number; meals: number; hunger: number;
   /** Energy spent moving so far (walking is cheap, flying costs more). */
   energy: number;
+  lunges: number; lungeHits: number; knockOffs: number;
   valueA: number; valueB: number; crowdValue: number;
 }
 export interface ScentMark { x: number; z: number; strength: number; }
 /** Recorded, never scripted: who ate where someone had just eaten, who bumped a feeding fly. */
-export interface Relation { from: string; to: string; followed: number; crowded: number; }
+/**
+ * Recorded, never scripted. ateAfter: ate at a dish this fly had just eaten from; bumped: bumped it mid-meal;
+ * trailed: stayed within 2 units behind it while it moved, for 2 s; fought: a lunge hit it.
+ */
+export interface Relation { from: string; to: string; ateAfter: number; bumped: number; trailed: number; fought: number; }
 export interface Snapshot {
   time: number;
   /** The selected fly's body. */
@@ -70,6 +75,8 @@ export interface Snapshot {
   relations: Relation[];
   /** Raised terrain blocks (empty on flat worlds). */
   terrain: TerrainBlock[];
+  /** Lunges in the last ~0.6 s, for a flash in the room. */
+  lunges: { x: number; z: number; time: number; hit: boolean }[];
 }
 export interface Evaluation {
   trials: number; trainedSuccess: number; baselineSuccess: number;

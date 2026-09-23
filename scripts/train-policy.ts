@@ -14,6 +14,7 @@
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { runEpisode, STAGE } from './episode';
+import { runSocialEpisode } from './social-episode';
 import { PARAM_COUNT, OBS_SIZE, HIDDEN, ACT_SIZE } from '../src/simulation/policy';
 
 const OUT = new URL('../src/simulation/policy.json', import.meta.url);
@@ -24,17 +25,17 @@ const SIGMA = 0.08;
 // Exploration is wider on the fly-or-land output and on the new 'ground ahead' input: flying has
 // never been tried by the previous network, so small noise would almost never discover it.
 // This only widens the search; the reward is still bites − energy.
-const sigmaFor = (k: number) => { const r = k - FIRST, a = Math.floor(r / OBS_SIZE), i = r % OBS_SIZE; if (k >= FIRST + ACT_SIZE * OBS_SIZE) return k === PARAM_COUNT - 1 ? 0.3 : SIGMA; return a === 3 || i === OBS_SIZE - 1 ? 0.3 : SIGMA; };
+const sigmaFor = (k: number) => { const r = k - FIRST; if (r >= ACT_SIZE * OBS_SIZE) return r - ACT_SIZE * OBS_SIZE >= 2 ? 0.3 : SIGMA; const a = Math.floor(r / OBS_SIZE), i = r % OBS_SIZE; return a >= 2 || i >= 16 ? 0.3 : SIGMA; };
 let LR = 0.02;
 const EPISODES = 6;
 const VALIDATION_SEEDS = Array.from({ length: 12 }, (_, i) => 900_000 + i);
 
-type Job = { id: number; params: number[]; seeds: number[] };
+type Job = { id: number; params: number[]; seeds: number[]; level?: number };
 
 if (!isMainThread) {
   parentPort!.on('message', (job: Job) => {
     let total = 0;
-    for (const seed of job.seeds) total += runEpisode(job.params, seed).fitness;
+    for (const seed of job.seeds) total += STAGE === 5 ? runSocialEpisode(job.params, seed, job.level ?? 1).fitness : runEpisode(job.params, seed).fitness;
     parentPort!.postMessage({ id: job.id, score: total / job.seeds.length });
   });
 } else {
@@ -73,16 +74,18 @@ if (!isMainThread) {
     if (prev.generation > 0 && prev.params?.length === PARAM_COUNT) { theta.set(prev.params); bestTheta = Float64Array.from(theta); best = (prev.stage ?? 1) === STAGE ? prev.validation ?? -Infinity : -Infinity; console.log('resuming from saved policy (stage', prev.stage ?? 1, '), best reset:', best === -Infinity); }
   }
 
-  const validate = async (p: number[]) => (await evaluateAll(VALIDATION_SEEDS.map((s, i) => ({ id: i, params: p, seeds: [s] })))).reduce((a, b) => a + b, 0) / VALIDATION_SEEDS.length;
+  const validate = async (p: number[]) => (await evaluateAll(VALIDATION_SEEDS.map((s, i) => ({ id: i, params: p, seeds: [s], level: 1 })))).reduce((a, b) => a + b, 0) / VALIDATION_SEEDS.length;
 
   for (let gen = 1; gen <= generations; gen++) {
     const t0 = Date.now();
     const seeds = Array.from({ length: EPISODES }, () => Math.floor(rand() * 800_000));
+    // Curriculum (stage 5): level climbs 0→1 over the first 60 generations. Validation always runs at level 1.
+    const level = Math.min(1, (gen - 1) / 60);
     const noise = Array.from({ length: POP_PAIRS }, () => { const e = new Float64Array(PARAM_COUNT); for (let k = FIRST; k < PARAM_COUNT; k++) e[k] = gauss(); return e; });
     const jobs: Job[] = [];
     noise.forEach((eps, k) => {
-      jobs.push({ id: 2 * k, params: Array.from(theta, (t, i) => t + sigmaFor(i) * eps[i]), seeds });
-      jobs.push({ id: 2 * k + 1, params: Array.from(theta, (t, i) => t - sigmaFor(i) * eps[i]), seeds });
+      jobs.push({ id: 2 * k, params: Array.from(theta, (t, i) => t + sigmaFor(i) * eps[i]), seeds, level });
+      jobs.push({ id: 2 * k + 1, params: Array.from(theta, (t, i) => t - sigmaFor(i) * eps[i]), seeds, level });
     });
     const scores = await evaluateAll(jobs);
     // ARS: keep the TOP directions by max(r+, r−), scale the step by those rewards' spread.
@@ -100,7 +103,7 @@ if (!isMainThread) {
       console.log(`gen ${gen} collapsed; back to best, lr ${LR.toFixed(4)}`);
       continue;
     }
-    let line = `gen ${gen} mean ${mean.toFixed(3)} max ${Math.max(...scores).toFixed(3)} ${((Date.now() - t0) / 1000).toFixed(1)}s`;
+    let line = `gen ${gen} L${level.toFixed(2)} mean ${mean.toFixed(3)} max ${Math.max(...scores).toFixed(3)} ${((Date.now() - t0) / 1000).toFixed(1)}s`;
     if (gen % 10 === 0 || gen === generations) {
       const val = await validate(Array.from(theta));
       line += ` | validation ${val.toFixed(3)}`;

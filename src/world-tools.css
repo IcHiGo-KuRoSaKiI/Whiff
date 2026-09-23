@@ -52,3 +52,12 @@ body.no-scroll{overflow:hidden}.toast{z-index:60}
 @media(max-width:600px){.fly-label{font-size:9px;padding:2px 6px 2px 4px;gap:3px}.fly-label::before{width:6px;height:6px}.camera-controls #labels-toggle{font-size:9px;padding:8px 7px}}
 .camera-controls button,.field-toggle{white-space:nowrap}
 @media(max-width:600px){.camera-controls #overview{font-size:0;gap:0}}
+/* Relationship graph: four kinds, told apart by colour and dash */
+#social-graph line.rel-trailed{stroke:#4f8a3c}
+#social-graph line.rel-ateAfter{stroke:#4f8a3c;stroke-dasharray:1.5 3;stroke-linecap:round}
+#social-graph line.rel-fought{stroke:#c0553d}
+#social-graph line.rel-bumped{stroke:#c0553d;stroke-dasharray:5 3}
+.social-legend{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:5px;font-size:11px;color:var(--muted)}
+.social-legend li{display:flex;align-items:center;gap:8px}.social-legend li:last-child{font-size:10px;margin-top:2px}
+.social-legend i{flex:none;width:26px;height:0;border-top:2.5px solid #4f8a3c}
+.social-legend .lg-ateAfter{border-top-style:dotted}.social-legend .lg-fought{border-top-color:#c0553d}.social-legend .lg-bumped{border-top:2.5px dashed #c0553d}

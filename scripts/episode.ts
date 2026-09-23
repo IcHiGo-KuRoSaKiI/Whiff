@@ -12,6 +12,7 @@ export const EPISODE_SECONDS = 40;
  * Stage 2 = demo-like worlds: more flies, dishes far apart, longer episodes.
  * Stage 3 = half stage-2 worlds, half terrain worlds where the rewarded dish
  * sits on a mesa that walkers can't climb (the only way up is to fly).
+ * Stage 4 = terrain worlds only (exploration phase for flying).
  */
 export const STAGE = Number(process.env.WHIFF_STAGE ?? 1);
 export const ENERGY_COST = 0.04;
@@ -29,7 +30,7 @@ function rngFrom(seed: number) {
 export interface EpisodeResult { fitness: number; bites: number; energy: number; flies: number; airborneFraction: number; terrain: boolean }
 
 /** Terrain worlds are every other seed in stage 3; `force` pins it for evaluation. */
-export function isTerrainWorld(seed: number, stage: number, force?: boolean) { return force ?? (stage === 3 && seed % 2 === 1); }
+export function isTerrainWorld(seed: number, stage: number, force?: boolean) { return force ?? (stage === 4 || (stage === 3 && seed % 2 === 1)); }
 
 export function runEpisode(params: ArrayLike<number>, seed: number, seconds = STAGE >= 2 ? 60 : EPISODE_SECONDS, stage = STAGE, forceTerrain?: boolean): EpisodeResult {
   const r = rngFrom(seed * 7919 + 13);

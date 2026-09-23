@@ -1,11 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createLab } from '../src/simulation/engine.js';
-import { PARAM_COUNT } from '../src/simulation/policy.js';
+import { PARAM_COUNT, ACT_SIZE } from '../src/simulation/policy.js';
+
+// Output biases are the last ACT_SIZE params: [turn, thrust, climb, fly intent, lunge].
+const FLY_BIAS = PARAM_COUNT - ACT_SIZE + 3;
 
 // A fixed, deterministic network that does move and fly, so the physics gets exercised.
 const busy = Array.from({ length: PARAM_COUNT }, (_, i) => Math.sin(i * 12.9898) * 0.3);
-busy[PARAM_COUNT - 1] = 0.9; // lean the fly-intent output toward flying
+busy[FLY_BIAS] = 0.9; // lean the fly-intent output toward flying
+busy[PARAM_COUNT - 1] = -2; // and never lunge (lunges are tested separately)
 
 test('starts with the requested flies, each with its own name, colour and naive brain', () => {
   const lab = createLab(1, { flies: 3 });
@@ -86,7 +90,7 @@ test('bodies never overlap', () => {
 
 test('a flying fly cannot eat: tasting needs feet on the dish', () => {
   const alwaysFly = new Array(PARAM_COUNT).fill(0);
-  alwaysFly[PARAM_COUNT - 1] = 2; // fly intent bias only: this network always wants the air
+  alwaysFly[FLY_BIAS] = 2; // fly intent bias only: this network always wants the air
   const flyer = createLab(7, { flies: 1, policy: alwaysFly });
   let s = flyer.snapshot();
   for (let i = 0; i < 2000 && !s.fly.airborne; i++) s = flyer.step(1 / 30);

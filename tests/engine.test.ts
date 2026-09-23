@@ -117,7 +117,7 @@ test('sensor isolation: the movement network is a pure function of one observati
   assert.deepEqual(policy.act(obs), policy.act(obs));
   // Its only input is the observation (no coordinates, sources or reward assignment).
   assert.equal(policy.act.length, 1); // (obs), plus an optional output buffer
-  assert.equal(OBS_SIZE, 17);
+  assert.equal(OBS_SIZE, 20);
 });
 
 test('public sensors match displayed brain sensory activity', () => {
@@ -166,7 +166,7 @@ test('snapshot array lengths are correct', () => {
   const snap = lab.snapshot();
   assert.equal(snap.brain.sensory.length, 4);
   assert.ok(snap.brain.kcActive >= 0 && snap.brain.kcActive <= 1);
-  assert.equal(snap.brain.motor.length, 4);
+  assert.equal(snap.brain.motor.length, 5);
   assert.equal(snap.brain.outputs.length, 2);
   assert.equal(snap.brain.weights.length, 2);
   assert.equal(snap.sensors.left.length, 2);
