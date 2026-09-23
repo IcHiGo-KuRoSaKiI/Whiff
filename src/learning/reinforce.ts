@@ -1,0 +1,60 @@
+/**
+ * Reward-only learning (REINFORCE) for a yes/no guesser on the 3x3 grid.
+ * The model is never told the right answer: it guesses, receives +1 or −1,
+ * and nudges its weights to make rewarded guesses more likely.
+ */
+export interface Policy {
+  weights: number[];
+  bias: number;
+  rate: number;
+}
+
+export interface RewardStep {
+  input: number[];
+  guess: 0 | 1;
+  reward: number;
+  /** Probability of "yes" before the update. */
+  confidence: number;
+  deltas: number[];
+  biasDelta: number;
+  before: Policy;
+  after: Policy;
+}
+
+export function createPolicy(rate = 0.5): Policy {
+  return { weights: new Array(9).fill(0), bias: 0, rate };
+}
+
+export const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
+
+/** Probability that the model answers "yes" for this pattern. */
+export function confidence(policy: Policy, input: number[]): number {
+  return sigmoid(policy.weights.reduce((acc, w, i) => acc + w * input[i], policy.bias));
+}
+
+/** Samples a guess: "yes" with probability `confidence`. Untrained → coin flip. */
+export function sampleGuess(policy: Policy, input: number[], rng: () => number): 0 | 1 {
+  return rng() < confidence(policy, input) ? 1 : 0;
+}
+
+/**
+ * Δw = rate × reward × (guess − confidence) × input.
+ * (guess − confidence) is how surprising the guess was: a confident guess
+ * that gets rewarded barely moves anything; an unsure one moves a lot.
+ */
+export function learnFromReward(policy: Policy, input: number[], guess: 0 | 1, reward: number): RewardStep {
+  const p = confidence(policy, input);
+  const surprise = guess - p;
+  const deltas = input.map((x) => policy.rate * reward * surprise * x);
+  const biasDelta = policy.rate * reward * surprise;
+  return {
+    input: [...input],
+    guess,
+    reward,
+    confidence: p,
+    deltas,
+    biasDelta,
+    before: structuredClone(policy),
+    after: { weights: policy.weights.map((w, i) => w + deltas[i]), bias: policy.bias + biasDelta, rate: policy.rate },
+  };
+}

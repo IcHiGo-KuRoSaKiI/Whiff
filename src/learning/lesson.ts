@@ -1,60 +1,69 @@
-import { createPerceptron, predict, learn, trainEpoch, EXAMPLES, type LearningStep } from './perceptron';
 import type { Snapshot } from '../simulation/types';
+import { mountSupervised } from './supervised-view';
+import { mountCluster } from './cluster-view';
+import { mountReward } from './reward-view';
 import { refreshSelects } from '../select-control';
-const f=(v:number)=>`${v>=0?'+':''}${v.toFixed(2)}`;
-export function mountLesson(host:HTMLElement,getFly:()=>Snapshot){
-  let model=createPerceptron(),input=[0,1,0,1,1,1,0,1,0],target:0|1=1,selected=4,phase=0,epochs=0,last:LearningStep|null=null;
-  host.innerHTML=`<section class="lesson-intro"><div><h1>Make a little machine learn.</h1><p>Nine lights. Nine adjustable connections. One decision.<br>Turn the controls yourself, then watch a learning rule do it.</p></div><a href="#arena">Back to the fly ↗</a></section>
-  <nav class="lesson-road" aria-label="Learning page"><a href="#perceptron-bench">Try the machine</a><a href="#learning-rule">See the rule</a><a href="#fly-connection">Connect it to the fly</a></nav>
-  <section id="perceptron-bench" class="bench" aria-label="Interactive perceptron demonstration">
-  <div class="bench-input"><h2>Give it a pattern</h2><p>Click a light. On is 1; off is 0.</p><div class="led-grid">${Array.from({length:9},(_,i)=>`<button class="led" data-led="${i}" aria-label="Input ${i+1}" aria-pressed="false"><span></span><small>${i+1}</small></button>`).join('')}</div><label for="pattern">Try a pattern</label><select id="pattern"><option value="custom">Your pattern</option>${EXAMPLES.map((p,i)=>`<option value="${i}">${p.name}</option>`).join('')}</select><button class="lesson-quiet" id="clear-leds">Switch all off</button><div class="teacher"><label for="teacher-answer">The answer you teach</label><select id="teacher-answer"><option value="1">1 · yes</option><option value="0">0 · no</option></select><p>Our example task: is the centre light on? You can change the supplied answer to experiment.</p></div></div>
-  <div class="bench-weights"><h2>How much does each light count?</h2><p>Weights act like nine potentiometers. Select one to inspect its contribution.</p><div class="weight-knobs">${Array.from({length:9},(_,i)=>`<div class="knob-cell" data-cell="${i}"><button class="knob-select" data-select="${i}" aria-label="Inspect weight ${i+1}"><span class="knob-face"><i></i></span><span>Weight ${i+1}</span><output id="knob-value-${i}">0.00</output></button><input type="range" min="-2" max="2" step=".05" value="0" data-weight="${i}" aria-label="Weight ${i+1}"></div>`).join('')}</div><div class="bias-control"><label for="bias">Bias <span>The decision’s starting offset</span></label><input id="bias" type="range" min="-3" max="3" step=".05" value="-.5"><output id="bias-value"></output></div></div>
-  <div class="bench-result"><h2>Follow the signal</h2><div class="signal-stage" id="signal-input"><span>Selected input × its weight</span><strong id="contribution"></strong><p id="contribution-words"></p></div><div class="signal-stage" id="signal-sum"><span>Add all nine contributions + bias</span><strong id="weighted-sum"></strong><p>Below 0 → no. At 0 or above → yes.</p></div><div class="decision" id="decision"><span class="output-led"></span><div><span>The machine says</span><strong id="lesson-prediction"></strong></div></div><p id="match-message"></p><label for="learning-rate">Learning rate</label><select id="learning-rate"><option value=".1">0.10 · smaller steps</option><option value=".2" selected>0.20 · steady steps</option><option value=".5">0.50 · bigger steps</option></select><button class="lesson-primary" id="trace-step">Show one learning step</button><p class="trace-caption" id="trace-caption" aria-live="polite">Start here: follow one example from input to weight change.</p><button class="lesson-quiet" id="reset-perceptron">Reset the machine</button></div></section>
-  <section id="learning-rule" class="rule-section"><div><h2>A mistake becomes an adjustment.</h2><p>A weight is a memory of how useful an input has been. Training changes that memory; prediction only reads it.</p><div class="rule-formula">Δweight = rate × (answer − prediction) × input</div><p>The bias learns too: Δbias = rate × (answer − prediction). Correct answers produce zero change. An off light contributes no weight update.</p></div><div class="worked-update"><h3 id="update-heading"></h3><p id="update-equation"></p><p id="update-detail"></p></div></section>
-  <section class="practice-section"><div><h2>Let the rule turn the controls.</h2><p>Train on six labelled examples of “centre light on”. Each pass shows every example once. Then draw something new—memorising examples does not guarantee the right rule.</p><div class="practice-controls"><button id="train-pass" class="lesson-primary">Train one pass</button><button id="test-all" class="lesson-secondary">Test all 512 patterns</button></div><p id="training-result" aria-live="polite">No training passes yet. Weights start at zero.</p><p id="test-result" aria-live="polite"></p></div><div class="example-strip">${EXAMPLES.map((ex,i)=>`<button data-example="${i}" aria-label="Load ${ex.name}"><span class="mini-grid">${ex.input.map(v=>`<i class="${v?'on':''}"></i>`).join('')}</span><span>${ex.name}</span><small>Answer ${ex.target}</small></button>`).join('')}</div></section>
-  <section id="fly-connection" class="fly-bridge"><h2>The same idea, a different learning signal.</h2><p>The LED machine uses a teacher’s answer. Whiff’s fly uses food or an unpleasant taste. Both turn experience into numerical memory, but their update rules and inputs differ. The fly still senses only scent; this grid is a separate teaching experiment.</p><div class="bridge-flow"><div><strong>Sense</strong><span>Smell at two antennae</span><p id="bridge-sense"></p></div><b>→</b><div><strong>Predict</strong><span>Scent activity × learned value</span><p id="bridge-predict"></p></div><b>→</b><div><strong>Experience</strong><span>Food +1 · bitter −0.5 · empty 0</span><p id="bridge-reward"></p></div><b>→</b><div><strong>Update</strong><span>0.35 × error × scent activity</span><p id="bridge-memory"></p></div></div><p class="bridge-note">Values from your paused fly experiment. Last prediction and reward refer to its most recent trial; current antenna readings can differ.</p><div class="compare-wrap"><table><thead><tr><th></th><th>LED perceptron</th><th>Fly associative circuit</th></tr></thead><tbody><tr><th>Input</th><td>Nine on/off lights</td><td>Four scent readings; twelve fixed features</td></tr><tr><th>Output</th><td>One yes/no answer</td><td>Two continuous scent values</td></tr><tr><th>Error</th><td>Teacher answer − binary prediction</td><td>Experienced reward − predicted value</td></tr><tr><th>What learns</th><td>Nine weights and a bias</td><td>Two scent-value weights</td></tr><tr><th>What stays fixed</th><td>Weighted sum and threshold</td><td>Feature encoding and movement rule</td></tr></tbody></table></div><p>A single perceptron only learns linearly separable rules. It cannot learn every rule—for example, XOR. Larger networks add layers and nonlinearities; training them usually uses other algorithms, such as backpropagation.</p><a class="lesson-primary return-link" href="#arena">Try it in the living world ↗</a></section>
-  <footer><span>Real calculations, deliberately small models.</span><span><a href="https://www.cs.cornell.edu/courses/cs4780/2018fa/lectures/lecturenote03.html" target="_blank" rel="noreferrer">Perceptron reference ↗</a> · <a href="https://playground.tensorflow.org/" target="_blank" rel="noreferrer">Deeper networks ↗</a></span></footer>`;
-  const $=<T extends HTMLElement=HTMLElement>(id:string)=>host.querySelector('#'+id) as T;
-  const names=['Cross','Diagonal','Centre dot','Frame','Corner','Top row'];
-  EXAMPLES.forEach((example,i)=>{const option=$<HTMLSelectElement>('pattern').options[i+1];option.textContent=names[i];option.dataset.pixels=example.input.join('');option.dataset.description=example.target?'Centre light on · answer 1':'Centre light off · answer 0';const button=host.querySelector<HTMLButtonElement>(`[data-example="${i}"]`)!;button.setAttribute('aria-label',`Load ${names[i]}`);button.querySelector('span:not(.mini-grid)')!.textContent=names[i];});
-  function draw(){
-    const result=predict(model,input);
-    host.querySelectorAll<HTMLButtonElement>('[data-led]').forEach((el,i)=>{el.classList.toggle('on',!!input[i]);el.setAttribute('aria-pressed',String(!!input[i]));});
-    host.querySelectorAll<HTMLElement>('[data-cell]').forEach((el,i)=>{el.classList.toggle('selected',i===selected);el.querySelector<HTMLElement>('.knob-face i')!.style.transform=`rotate(${Math.max(-1,Math.min(1,model.weights[i]/2))*135}deg)`;$('knob-value-'+i).textContent=f(model.weights[i]);const slider=el.querySelector<HTMLInputElement>('input')!;slider.min=String(Math.min(-2,...model.weights));slider.max=String(Math.max(2,...model.weights));slider.value=String(model.weights[i]);});
-    const bias=$<HTMLInputElement>('bias');bias.min=String(Math.min(-3,model.bias));bias.max=String(Math.max(3,model.bias));bias.value=String(model.bias);$('bias-value').textContent=f(model.bias);
-    $('contribution').textContent=`${input[selected]} × ${f(model.weights[selected])} = ${f(result.contributions[selected])}`;
-    $('contribution-words').textContent=input[selected]?`Light ${selected+1} is on. Its weight ${model.weights[selected]<0?'subtracts from':'adds to'} the total.`:`Light ${selected+1} is off: its contribution is zero.`;
-    $('weighted-sum').textContent=`${f(result.contributions.reduce((a,b)=>a+b,0))} ${model.bias>=0?'+':'−'} ${Math.abs(model.bias).toFixed(2)} = ${f(result.sum)}`;
-    $('lesson-prediction').textContent=result.prediction?'1 · yes':'0 · no';$('decision').classList.toggle('yes',!!result.prediction);
-    $('match-message').textContent=result.prediction===target?'Matches your answer. This example needs no correction.':`You say ${target}; it says ${result.prediction}. Learning will correct this mistake.`;
-    $<HTMLSelectElement>('teacher-answer').value=String(target);$('update-heading').textContent=`Watch weight ${selected+1} change`;
-    if(last){$('update-equation').textContent=`${f(last.before.weights[selected])} + (${last.before.rate} × ${last.error} × ${last.input[selected]}) = ${f(last.after.weights[selected])}`;$('update-detail').textContent=`Last completed update: weight ${selected+1} changed by ${f(last.deltas[selected])}. Bias changed by ${f(last.biasDelta)}. Error was ${last.target} − ${last.prediction} = ${last.error}.`;}
-    else{$('update-equation').textContent='Run a learning step to see actual numbers here.';$('update-detail').textContent='';}
+
+const f = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}`;
+const TABS = [
+  { id: 'told', label: 'Tell it the answer', sub: 'supervised' },
+  { id: 'none', label: 'Let it figure it out', sub: 'unsupervised' },
+  { id: 'thumbs', label: 'Thumbs up, thumbs down', sub: 'reward' },
+] as const;
+
+export function mountLesson(host: HTMLElement, getFly: () => Snapshot) {
+  host.innerHTML = `
+  <section class="lesson-intro"><div><h1>One grid. Three teachers.</h1><p>Nine lights and a few knobs. Same little machine every time, the only thing I change is how it gets taught.<br>Everything here is real math running in your browser. Poke it.</p></div><a href="#arena">Back to the fly ↗</a></section>
+  <div class="teacher-tabs" role="tablist" aria-label="How it gets taught">${TABS.map((t, i) => `<button role="tab" id="tab-${t.id}" aria-controls="panel-${t.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}"><strong>${t.label}</strong><span>${t.sub}</span></button>`).join('')}</div>
+  ${TABS.map((t, i) => `<div role="tabpanel" id="panel-${t.id}" aria-labelledby="tab-${t.id}" class="teacher-panel" ${i ? 'hidden' : ''}></div>`).join('')}
+  <section id="fly-connection" class="fly-bridge">
+    <h2>Same trick, three teachers.</h2>
+    <p>Look at the three rules side by side. Every one of them is "nudge the knob by rate × something × the light". The only thing that changes is the something, and that's the teacher.</p>
+    <div class="three-rules">
+      <div><span>Tell it the answer</span><code>rate × (answer − guess) × light</code><p>Needs someone who already knows the answer for every example.</p></div>
+      <div><span>Let it figure it out</span><code>rate × (light − knob)</code><p>Needs nothing but data. Finds groups, can't name them.</p></div>
+      <div><span>Thumbs up, thumbs down</span><code>rate × reward × surprise × light</code><p>Needs someone to say good or bad after it acts. That's how the fly learns.</p></div>
+    </div>
+    <h3 class="bridge-title">The fly is on team thumbs.</h3>
+    <p>Nobody tells the fly which smell means food. It walks around, eats, and food is its 👍, bitter stuff is its 👎. Here's its actual brain state right now:</p>
+    <div class="bridge-flow"><div><strong>Smell</strong><span>Two antennae, two scents</span><p id="bridge-sense"></p></div><b>→</b><div><strong>Guess</strong><span>Scent × how much it likes it</span><p id="bridge-predict"></p></div><b>→</b><div><strong>Taste</strong><span>Food +1 · bitter −0.5 · empty 0</span><p id="bridge-reward"></p></div><b>→</b><div><strong>Update</strong><span>0.35 × surprise × scent</span><p id="bridge-memory"></p></div></div>
+    <p class="bridge-note">Numbers from your paused fly. "Last" means its most recent meal or taste, so the antennae might read differently now.</p>
+    <p>One honest limit: a single layer of knobs can only draw one straight line between yes and no. It literally can't learn XOR. Real networks stack layers and train with backprop, which is a story for another day.</p>
+    <a class="lesson-primary return-link" href="#arena">Go watch the fly learn ↗</a>
+  </section>
+  <footer><span>Real math, tiny models, all in your browser.</span><span><a href="https://www.cs.cornell.edu/courses/cs4780/2018fa/lectures/lecturenote03.html" target="_blank" rel="noreferrer">Perceptron notes ↗</a> · <a href="https://playground.tensorflow.org/" target="_blank" rel="noreferrer">Bigger networks ↗</a></span></footer>`;
+
+  const $ = (id: string) => host.querySelector<HTMLElement>('#' + id)!;
+  const supervised = mountSupervised($('panel-told'));
+  mountCluster($('panel-none'));
+  const reward = mountReward($('panel-thumbs'), supervised.shapeId);
+
+  const tabs = Array.from(host.querySelectorAll<HTMLButtonElement>('[role=tab]'));
+  function select(i: number, focus = false) {
+    tabs.forEach((t, k) => {
+      t.setAttribute('aria-selected', String(k === i));
+      t.tabIndex = k === i ? 0 : -1;
+      $(t.getAttribute('aria-controls')!).hidden = k !== i;
+    });
+    if (TABS[i].id === 'thumbs') reward.refresh();
     refreshSelects();
+    if (focus) tabs[i].focus();
   }
-  function cancelTrace(){phase=0;host.querySelectorAll('.signal-stage').forEach(e=>e.classList.remove('tracing'));$('trace-step').textContent='Show one learning step';$('trace-caption').textContent='Follow this example from input to weight change.';$('test-result').textContent='';}
-  function load(i:number){input=[...EXAMPLES[i].input];target=EXAMPLES[i].target;$<HTMLSelectElement>('pattern').value=String(i);cancelTrace();draw();}
-  host.querySelectorAll<HTMLButtonElement>('[data-led]').forEach((el,i)=>el.onclick=()=>{input[i]=1-input[i];target=input[4] as 0|1;$<HTMLSelectElement>('pattern').value='custom';cancelTrace();draw();});
-  host.querySelectorAll<HTMLButtonElement>('[data-select]').forEach((el,i)=>el.onclick=()=>{selected=i;draw();});
-  host.querySelectorAll<HTMLInputElement>('[data-weight]').forEach((el,i)=>el.oninput=()=>{model.weights[i]=Number(el.value);selected=i;cancelTrace();draw();});
-  $('bias').oninput=e=>{model.bias=Number((e.target as HTMLInputElement).value);cancelTrace();draw();};
-  $('learning-rate').onchange=e=>{model.rate=Number((e.target as HTMLSelectElement).value);cancelTrace();};
-  $('teacher-answer').onchange=e=>{target=Number((e.target as HTMLSelectElement).value) as 0|1;cancelTrace();draw();};
-  $('pattern').onchange=e=>{const value=(e.target as HTMLSelectElement).value;if(value!=='custom')load(Number(value));};
-  $('clear-leds').onclick=()=>{input.fill(0);target=0;$<HTMLSelectElement>('pattern').value='custom';cancelTrace();draw();};
-  host.querySelectorAll<HTMLButtonElement>('[data-example]').forEach((el,i)=>el.onclick=()=>load(i));
-  $('trace-step').onclick=()=>{
-    const result=predict(model,input);phase++;host.querySelectorAll('.signal-stage').forEach(e=>e.classList.remove('tracing'));
-    if(phase===1){$('signal-input').classList.add('tracing');$('trace-caption').textContent=`1. Multiply each light by its weight. Light ${selected+1} contributes ${f(result.contributions[selected])}.`;$('trace-step').textContent='Next: add and decide';}
-    else if(phase===2){$('signal-sum').classList.add('tracing');$('trace-caption').textContent=`2. Add contributions and bias: ${f(result.sum)}. The threshold makes this a ${result.prediction}.`;$('trace-step').textContent='Next: compare with the answer';}
-    else if(phase===3){$('trace-caption').textContent=`3. Answer ${target} minus prediction ${result.prediction} gives error ${target-result.prediction}. ${target===result.prediction?'No correction is needed.':'Active inputs will change their weights.'}`;$('trace-step').textContent='Apply the learning rule';}
-    else{last=learn(model,input,target);model=structuredClone(last.after);phase=0;draw();$('trace-caption').textContent=`4. Applied the rule. ${last.error===0?'All weights stay the same.':`Active inputs changed by ${f(model.rate*last.error)}. Bias changed too.`} The prediction above now uses updated weights.`;$('trace-step').textContent='Show another learning step';$('test-result').textContent='';}
-  };
-  $('train-pass').onclick=()=>{const result=trainEpoch(model);model=result.model;last=structuredClone(result.steps.at(-1)??null);epochs++;cancelTrace();draw();const correct=EXAMPLES.filter(ex=>predict(model,ex.input).prediction===ex.target).length;$('training-result').textContent=`Pass ${epochs}: ${result.mistakes} corrections. After this pass: ${correct}/${EXAMPLES.length} training examples correct. Uses the centre-light example labels.`;};
-  $('test-all').onclick=()=>{let correct=0;for(let n=0;n<512;n++){const x=Array.from({length:9},(_,i)=>(n>>i)&1);if(predict(model,x).prediction===x[4])correct++;}$('test-result').textContent=`${correct}/512 patterns correct (${(100*correct/512).toFixed(1)}%). Includes six training patterns and 506 others. Testing changes no weights.`;};
-  $('reset-perceptron').onclick=()=>{model=createPerceptron();last=null;epochs=0;$<HTMLSelectElement>('learning-rate').value='.2';$('training-result').textContent='No training passes yet. Weights start at zero.';cancelTrace();draw();};
-  function refreshBridge(){const s=getFly();$('bridge-sense').textContent=`A: left ${s.sensors.left[0].toFixed(2)}, right ${s.sensors.right[0].toFixed(2)}`;$('bridge-predict').textContent=`Last prediction: ${f(s.brain.prediction)}`;$('bridge-reward').textContent=s.trial?`Last reward: ${f(s.brain.reward)} · error ${f(s.brain.error)}`:'No reward trial yet.';$('bridge-memory').textContent=`Current weights: A ${f(s.brain.weights[0])}, B ${f(s.brain.weights[1])}`;}
-  draw();refreshBridge();
-  Object.assign(window,{perceptronLab:{snapshot:()=>({model:structuredClone(model),input:[...input],target,phase,epochs,last:structuredClone(last),prediction:predict(model,input)})}});
-  return {refreshBridge};
+  tabs.forEach((t, i) => {
+    t.onclick = () => select(i);
+    t.onkeydown = (e: KeyboardEvent) => {
+      const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (d) { e.preventDefault(); select((i + d + tabs.length) % tabs.length, true); }
+    };
+  });
+
+  function refreshBridge() {
+    const s = getFly();
+    $('bridge-sense').textContent = `A: left ${s.sensors.left[0].toFixed(2)}, right ${s.sensors.right[0].toFixed(2)}`;
+    $('bridge-predict').textContent = `Last guess: ${f(s.brain.prediction)}`;
+    $('bridge-reward').textContent = s.trial ? `Last taste: ${f(s.brain.reward)} · surprise ${f(s.brain.error)}` : "Hasn't eaten yet.";
+    $('bridge-memory').textContent = `Likes A ${f(s.brain.weights[0])} · B ${f(s.brain.weights[1])}`;
+  }
+  refreshBridge();
+  return { refreshBridge };
 }

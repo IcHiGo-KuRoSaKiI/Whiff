@@ -218,3 +218,27 @@ export function trainEpoch(model: Perceptron, examples: Example[] = EXAMPLES): E
 
   return { model: current, mistakes, steps };
 }
+
+export interface ConvergeResult {
+  model: Perceptron;
+  /** Mistakes made during each pass, in order. */
+  history: number[];
+  converged: boolean;
+}
+
+/**
+ * Repeats online passes until one pass makes zero mistakes or `maxPasses`
+ * is reached. For linearly separable data the perceptron convergence
+ * theorem guarantees the zero-mistake pass eventually happens.
+ */
+export function trainUntilConverged(model: Perceptron, examples: Example[], maxPasses = 50): ConvergeResult {
+  let current = model;
+  const history: number[] = [];
+  for (let pass = 0; pass < maxPasses; pass++) {
+    const epoch = trainEpoch(current, examples);
+    current = epoch.model;
+    history.push(epoch.mistakes);
+    if (epoch.mistakes === 0) return { model: current, history, converged: true };
+  }
+  return { model: current, history, converged: false };
+}
