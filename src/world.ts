@@ -280,6 +280,30 @@ export class FlyWorld {
       boxes[i].el.style.top = `${boxes[i].y}px`;
     }
   }
+  /**
+   * Object cards never cover fly names: a card that overlaps a fly pill drops to its bite bubble
+   * (food) or fades out (anything else). Selected/dragged objects keep their card.
+   */
+  private yieldObjectLabels() {
+    const pills: DOMRect[] = [];
+    this.rigs.forEach(r => { if (!r.label.hidden) pills.push(r.label.getBoundingClientRect()); });
+    if (!pills.length) return;
+    const hits = (r: DOMRect) => pills.find(p => p.left < r.right && p.right > r.left && p.top < r.bottom && p.bottom > r.top);
+    this.itemViews.forEach((view, uid) => {
+      const el = view.label as HTMLElement;
+      if (el.hidden || el.classList.contains('faded') || uid === this.selectedItem || this.drag?.uid === uid) return;
+      if (!hits(el.getBoundingClientRect())) return;
+      // 1) A food card shrinks to its bite bubble first.
+      const item = this.snapshot?.items.find(i => i.uid === uid);
+      if (!el.classList.contains('compact') && item?.kind.startsWith('food')) { el.classList.add('compact'); el.textContent = String(item.foodPortions); }
+      // 2) Whatever is still covered slides below the pill that covers it (never on top of a fly name).
+      for (let k = 0; k < 3; k++) {
+        const r = el.getBoundingClientRect(), p = hits(r);
+        if (!p) return;
+        el.style.top = `${parseFloat(el.style.top) + (p.bottom - r.top) + 2}px`;
+      }
+    });
+  }
   private disposeRig(rig: FlyRig) {
     for (const o of [rig.group, rig.shadow, rig.heightLine, rig.ring]) this.scene.remove(o);
     rig.label.remove();
@@ -329,6 +353,7 @@ export class FlyWorld {
       this.pose(rig, f, s, realTime);
     }
     this.spreadFlyNames();
+    this.yieldObjectLabels();
     this.dishes.forEach((dish, i) => { const source = s.sources[i]; dish.visible = !!source; this.plumes[i].visible = this.showPlumes && !!source; if (!source) return; dish.position.set(source.x, .10, source.z); this.plumes[i].position.x = source.x; this.plumes[i].position.z = source.z; this.foodMeshes[i].forEach((food, j) => food.visible = j < (source.foodPortions ?? 6)); });
     this.markMeshes.forEach((mesh, i) => {
       const mark = s.marks[i]; mesh.visible = this.showPlumes && !!mark;
@@ -502,7 +527,7 @@ export class FlyWorld {
       // Ignore drops outside the room instead of silently placing them at a wall.
       if (Math.abs(p.x) > HALF || Math.abs(p.z) > HALF) return;
       const x = THREE.MathUtils.clamp(p.x, -ITEM_BOUND, ITEM_BOUND), z = THREE.MathUtils.clamp(p.z, -ITEM_BOUND, ITEM_BOUND);
-      if (this.placement === 'A' || this.placement === 'B') { this.onPlace?.(this.placement, x, z); this.placeSource(null); }
+      if (this.placement === 'A' || this.placement === 'B' || this.placement === 'C') { this.onPlace?.(this.placement, x, z); this.placeSource(null); }
       else this.onDrop?.(this.placement, x, z);
     }
   }

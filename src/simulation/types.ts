@@ -1,7 +1,9 @@
 /** World state belongs to the environment. A fly's brain sees its own senses only. */
 import type { TerrainBlock } from './terrain';
 export type { TerrainBlock };
-export type Odor = 'A' | 'B';
+export type Odor = 'A' | 'B' | 'C';
+/** What a food tastes like when a fly eats it: sugar pays (+1 while bites last), bitter hurts (−0.5). */
+export type Taste = 'sugar' | 'bitter';
 export interface Source { id: Odor; x: number; z: number; foodPortions: number; }
 
 /**
@@ -12,16 +14,18 @@ export interface Source { id: Odor; x: number; z: number; foodPortions: number; 
  * part in contact/reward/depletion. 'rock' contributes no odour at all and
  * is a pure physical obstacle handled by environment collision response.
  */
-export type WorldItemKind = 'food-a' | 'food-b' | 'scent-a' | 'scent-b' | 'rock';
+export type WorldItemKind = 'food-a' | 'food-b' | 'food-c' | 'scent-a' | 'scent-b' | 'scent-c' | 'rock';
 export interface WorldItem {
   uid: string;
   kind: WorldItemKind;
   x: number;
   z: number;
   foodPortions: number;
+  /** Food only. When missing, the old rule applies: the smell picked as "reward odour" is sugar, others bitter. */
+  taste?: Taste;
 }
 /** Antenna readings: [scent A, scent B] per side, plus the fly pheromone cVA per side. */
-export interface SensorInput { left: [number, number]; right: [number, number]; crowd?: [number, number]; }
+export interface SensorInput { left: [number, number]; right: [number, number]; crowd?: [number, number]; /** Scent C, [left, right]. */ c?: [number, number]; }
 export interface BrainState {
   /** [leftA, leftB, rightA, rightB] */
   sensory: number[];
@@ -32,6 +36,8 @@ export interface BrainState {
   prediction: number; reward: number; error: number;
   /** Learned value of the fly pheromone cVA. */
   crowdValue: number;
+  /** Learned value of scent C (A's look-alike). */
+  valueC: number;
   /** Fraction of the 2,597 Kenyon cells active right now. */
   kcActive: number;
   /** Summed output-neuron drive split by the valence their dopamine teachers give them. */
@@ -48,7 +54,7 @@ export interface FlyView {
   /** Energy spent moving so far (walking is cheap, flying costs more). */
   energy: number;
   lunges: number; lungeHits: number; knockOffs: number;
-  valueA: number; valueB: number; crowdValue: number;
+  valueA: number; valueB: number; valueC: number; crowdValue: number;
 }
 export interface ScentMark { x: number; z: number; strength: number; }
 /** Recorded, never scripted: who ate where someone had just eaten, who bumped a feeding fly. */
@@ -81,6 +87,8 @@ export interface Snapshot {
 export interface Evaluation {
   trials: number; trainedSuccess: number; baselineSuccess: number;
   seeds: number; description: string;
+  /** One forced choice per rival smell: the sugar smell vs each of the others. */
+  pairs: { rival: Odor; trainedSuccess: number; baselineSuccess: number }[];
 }
 export interface LabOptions {
   /** Number of flies to start with (default 1, capped by maxFlies). */
@@ -101,8 +109,11 @@ export interface LabEngine {
   snapshot(): Snapshot;
   setLearning(enabled: boolean): void;
   setRewardOdor(odor: Odor): void;
-  /** Controlled scent exposures for the selected fly. */
-  condition(trials?: number): Snapshot;
+  /**
+   * Controlled exposures for the selected fly, alternating a sugar-paired smell (+1) and a bitter one (−0.5).
+   * Defaults: sugar = the reward odour, bitter = the other of A/B.
+   */
+  condition(trials?: number, pair?: { sugar: Odor; bitter: Odor }): Snapshot;
   /** Clears the selected fly's memory only. */
   resetMemory(): void;
   /** Sends every fly back to its home spot. */

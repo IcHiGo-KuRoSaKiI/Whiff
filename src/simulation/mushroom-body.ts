@@ -35,6 +35,15 @@ export interface MbWiring {
 /** Made-up odours, each driving its own handful of real glomeruli. */
 export const ODOR_A_GLOMERULI = ['DM1', 'DM2', 'DM4', 'DP1m', 'VA2', 'DM6'];
 export const ODOR_B_GLOMERULI = ['VM2', 'VC3', 'VM7d', 'VM5v', 'VM4'];
+/**
+ * Scent C is A's look-alike: it shares half of A's receptor types (DM1, DM4, VA2)
+ * and adds three of its own (DL5, VA6, DC3), none shared with B, cVA (DA1) or
+ * geosmin (DA2). Chosen so the input patterns overlap a lot, to show what the
+ * Kenyon-cell expansion does with that overlap. Still made up, like A and B.
+ */
+export const ODOR_C_GLOMERULI = ['DM1', 'DM4', 'VA2', 'DL5', 'VA6', 'DC3'];
+/** Geosmin, the smell of mould, uses its real receptor channel: Or56a → DA2 (Stensmyr et al. 2012). */
+export const GEOSMIN_GLOMERULUS = 'DA2';
 
 const RECEPTOR_HALF = 0.25; // concentration giving half-maximal receptor drive
 const NORM_SIGMA = 0.5; // divisive normalisation (stand-in for antennal-lobe local neurons)
@@ -64,7 +73,7 @@ class Circuit {
   readonly aplIn: Float32Array; readonly aplOut: Float32Array;
   readonly sign: Float32Array;
   readonly teacherIsPam: Uint8Array;
-  readonly aGlom: Float32Array; readonly bGlom: Float32Array;
+  readonly aGlom: Float32Array; readonly bGlom: Float32Array; readonly cGlom: Float32Array; readonly geoGlom: number;
   readonly da1: number;
   valueScale = new Float32Array(2); // [approach, avoid] read-out gains
 
@@ -98,6 +107,8 @@ class Circuit {
     this.teacherIsPam = Uint8Array.from(w.mbons, (m) => (m.sign < 0 ? 1 : 0));
     this.aGlom = this.glomMask(w.glomeruli, ODOR_A_GLOMERULI);
     this.bGlom = this.glomMask(w.glomeruli, ODOR_B_GLOMERULI);
+    this.cGlom = this.glomMask(w.glomeruli, ODOR_C_GLOMERULI);
+    this.geoGlom = w.glomeruli.indexOf(GEOSMIN_GLOMERULUS);
     this.da1 = w.da1;
   }
 
@@ -204,11 +215,13 @@ export class MushroomBody {
   get counts() { return { glomeruli: this.c.nGlom, pn: this.c.nPn, kc: this.c.nKc, mbon: this.c.nMbon }; }
 
   /** World → receptors: saturating receptor drive per glomerulus. Fills and returns `this.glom`. */
-  encode(a: number, b: number, cva: number): Float32Array {
-    const ra = a / (a + RECEPTOR_HALF), rb = b / (b + RECEPTOR_HALF), rc = cva / (cva + RECEPTOR_HALF);
+  encode(a: number, b: number, cva: number, c = 0, geosmin = 0): Float32Array {
+    const sat = (x: number) => x / (x + RECEPTOR_HALF);
+    const ra = sat(a), rb = sat(b), rcva = sat(cva), rc = sat(c);
     const g = this.glom;
-    for (let i = 0; i < g.length; i++) g[i] = ra * this.c.aGlom[i] + rb * this.c.bGlom[i];
-    g[this.c.da1] += rc;
+    for (let i = 0; i < g.length; i++) g[i] = ra * this.c.aGlom[i] + rb * this.c.bGlom[i] + rc * this.c.cGlom[i];
+    g[this.c.da1] += rcva;
+    if (this.c.geoGlom >= 0) g[this.c.geoGlom] += sat(geosmin);
     return g;
   }
 
@@ -303,8 +316,8 @@ export class MushroomBody {
   reset(): void { this.w.set(this.c.kmW0); this.lastValue = 0; }
 
   /** Learned value of a pure stimulus, without disturbing the live activity arrays' meaning for callers. */
-  probe(a: number, b: number, cva: number): number {
-    return this.run(this.encode(a, b, cva));
+  probe(a: number, b: number, cva: number, c = 0, geosmin = 0): number {
+    return this.run(this.encode(a, b, cva, c, geosmin));
   }
 
   /** Summed MBON drive split by valence, for display. */

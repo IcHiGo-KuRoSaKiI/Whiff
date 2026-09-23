@@ -21,7 +21,7 @@ import { applyWalls, stepBody, CEILING, FLY_SPEED, WALK_SPEED, WORLD_HALF, type 
 import { blockTerrain, groundAt, type TerrainBlock } from './terrain';
 import type {
   Behavior, BrainState, Evaluation, FlyView, LabEngine, LabOptions, LearningPoint, Odor,
-  Relation, ScentMark, SensorInput, Snapshot, Source, WorldItem, WorldItemKind,
+  Relation, ScentMark, SensorInput, Snapshot, Source, Taste, WorldItem, WorldItemKind,
 } from './types.js';
 
 export { WORLD_HALF, CEILING } from './body';
@@ -103,7 +103,7 @@ const FLY_RADIUS = 0.3;
 const ROCK_BLOCK_DISTANCE = ROCK_RADIUS + FLY_RADIUS;
 const UID_FORMAT = /^item-[1-9]\d*$/;
 const MAX_UID_NUMBER = Number.MAX_SAFE_INTEGER;
-const VALID_KINDS: WorldItemKind[] = ['food-a', 'food-b', 'scent-a', 'scent-b', 'rock'];
+const VALID_KINDS: WorldItemKind[] = ['food-a', 'food-b', 'food-c', 'scent-a', 'scent-b', 'scent-c', 'rock'];
 
 const FLY_STYLES: [string, string][] = [
   ['Pip', '#d9822b'], ['Mo', '#3f8f6b'], ['Zuri', '#7a5cc4'], ['Kiki', '#d45a78'],
@@ -126,7 +126,7 @@ export interface CircuitView {
 export type WhiffLab = LabEngine & {
   advance(dt: number): void; circuit(): CircuitView;
   moveItem(uid: string, x: number, z: number): boolean;
-  editItem(uid: string, change: { kind?: WorldItemKind; foodPortions?: number }): boolean;
+  editItem(uid: string, change: { kind?: WorldItemKind; foodPortions?: number; taste?: Taste }): boolean;
 };
 export type BrainTier = { name: 'full' | 'lite' | 'minimal'; kcFraction: number; hz: number; maxFlies: number };
 const SHIPPED_POLICY = (policyJson as { params: number[] }).params;
@@ -138,11 +138,12 @@ function itemOdorOf(kind: WorldItemKind): Odor | null {
   switch (kind) {
     case 'food-a': case 'scent-a': return 'A';
     case 'food-b': case 'scent-b': return 'B';
+    case 'food-c': case 'scent-c': return 'C';
     case 'rock': return null;
   }
 }
 function itemIsFood(kind: WorldItemKind): boolean {
-  return kind === 'food-a' || kind === 'food-b';
+  return kind === 'food-a' || kind === 'food-b' || kind === 'food-c';
 }
 
 type Dish = { foodPortions: number; x: number; z: number };
@@ -159,7 +160,7 @@ interface Fly {
   outputs: [number, number];
   kcActive: number;
   valence: { approach: number; avoid: number };
-  learned: [number, number, number]; // value of A, B, cVA
+  learned: [number, number, number, number]; // value of A, B, cVA, C
   learnedClock: number;
   touch: number;
   hunger: number;
@@ -218,7 +219,7 @@ class Lab implements LabEngine {
     this.terrain = (opts.terrain ?? []).filter((t) => [t.x, t.z, t.w, t.d, t.h].every(Number.isFinite) && t.w > 0 && t.d > 0 && t.h > 0).map((t) => ({ ...t }));
     if (opts.starterDishes === 'items') {
       // Starter dishes as ordinary objects: same smell, same food, but movable, editable and removable.
-      for (const src of this.sources) this.items.push({ uid: `item-${this.nextItemUid++}`, kind: src.id === 'A' ? 'food-a' : 'food-b', x: src.x, z: src.z, foodPortions: INITIAL_FOOD_PORTIONS });
+      for (const src of this.sources) this.items.push({ uid: `item-${this.nextItemUid++}`, kind: src.id === 'A' ? 'food-a' : 'food-b', x: src.x, z: src.z, foodPortions: INITIAL_FOOD_PORTIONS, taste: src.id === this.rewardOdor ? 'sugar' : 'bitter' });
       this.sources = [];
     }
     const requestedFraction = opts.brain?.kcFraction ?? 1;
@@ -255,7 +256,7 @@ class Lab implements LabEngine {
       brainClock: 0, prevValue: 0,
       sensors: { left: [0, 0], right: [0, 0], crowd: [0, 0] },
       outputs: [0, 0], kcActive: 0, valence: { approach: 0, avoid: 0 },
-      learned: [0, 0, 0], learnedClock: 0,
+      learned: [0, 0, 0, 0], learnedClock: 0,
       touch: 0, hunger: 0.6, energy: 0, meals: 0, encounters: 0, trial: 0, history: [],
       conditionExposures: 0, behavior: 'exploring', stopRemaining: 0, stopTotal: 0,
       cooldownRemaining: 0, eatingFrom: null, last: { prediction: 0, error: 0, reward: 0 },
@@ -354,22 +355,24 @@ class Lab implements LabEngine {
       left: [read(lx, lz, 'A'), read(lx, lz, 'B')],
       right: [read(rx, rz, 'A'), read(rx, rz, 'B')],
       crowd: [Math.max(0, this.cvaAt(lx, b.y, lz, fly) * jitter()), Math.max(0, this.cvaAt(rx, b.y, rz, fly) * jitter())],
+      // Only sample C when something smells of C, so A/B worlds keep the exact same noise stream.
+      c: this.items.some((it) => itemOdorOf(it.kind) === 'C') ? [read(lx, lz, 'C'), read(rx, rz, 'C')] : [0, 0],
     };
     return fly.sensors;
   }
 
   /** Runs both antennae through the fly's mushroom body. Fills outputs/kcActive/valence. */
   private feel(fly: Fly): void {
-    const s = fly.sensors, c = s.crowd ?? [0, 0];
-    const vl = fly.mb.run(fly.mb.encode(s.left[0], s.left[1], c[0]));
-    const vr = fly.mb.run(fly.mb.encode(s.right[0], s.right[1], c[1]));
+    const s = fly.sensors, c = s.crowd ?? [0, 0], sc = s.c ?? [0, 0];
+    const vl = fly.mb.run(fly.mb.encode(s.left[0], s.left[1], c[0], sc[0]));
+    const vr = fly.mb.run(fly.mb.encode(s.right[0], s.right[1], c[1], sc[1]));
     fly.outputs = [vl, vr];
     fly.kcActive = fly.mb.activeFraction();
     fly.valence = fly.mb.valence();
   }
 
   private refreshLearned(fly: Fly): void {
-    fly.learned = [fly.mb.probe(1, 0, 0), fly.mb.probe(0, 1, 0), fly.mb.probe(0, 0, 1)];
+    fly.learned = [fly.mb.probe(1, 0, 0), fly.mb.probe(0, 1, 0), fly.mb.probe(0, 0, 1), fly.mb.probe(0, 0, 0, 1)];
     fly.learnedClock = 0;
   }
 
@@ -387,7 +390,8 @@ class Lab implements LabEngine {
     // Encoders present each sense as a strength plus a left-vs-right comparison,
     // the way fly brains compare their two antennae.
     const mean = (fly.outputs[0] + fly.outputs[1]) / 2;
-    const left = s.left[0] + s.left[1], right = s.right[0] + s.right[1];
+    const sc = s.c ?? [0, 0];
+    const left = s.left[0] + s.left[1] + sc[0], right = s.right[0] + s.right[1] + sc[1];
     o[0] = mean;
     o[1] = clamp((fly.outputs[1] - fly.outputs[0]) * 10, -1, 1);
     o[2] = clamp((mean - fly.prevValue) * 5, -1, 1);
@@ -463,21 +467,22 @@ class Lab implements LabEngine {
       if (Number.isFinite(s.x) && near(s) && !this.occupied(s, fly)) return this.contact(fly, s.id, s);
     }
     for (const it of this.items) {
-      if (itemIsFood(it.kind) && near(it) && !this.occupied(it, fly)) return this.contact(fly, it.kind === 'food-a' ? 'A' : 'B', it);
+      if (itemIsFood(it.kind) && near(it) && !this.occupied(it, fly)) return this.contact(fly, itemOdorOf(it.kind)!, it);
     }
     return false;
   }
 
   /** Tasting food: the one place a reward exists. It reaches the brain only as dopamine. */
-  private contact(fly: Fly, odor: Odor, dish: Dish): boolean {
-    const isRewardOdor = odor === this.rewardOdor;
+  private contact(fly: Fly, odor: Odor, dish: Dish & { taste?: Taste }): boolean {
+    // The dish's own taste decides the reward; dishes without one follow the reward-odour rule.
+    const isRewardOdor = (dish.taste ?? (odor === this.rewardOdor ? 'sugar' : 'bitter')) === 'sugar';
     const hasFood = dish.foodPortions > 0;
     const reward = isRewardOdor ? (hasFood ? 1 : 0) : -0.5;
     const fed = isRewardOdor && hasFood;
 
     // What the fly smells with its whole head at the moment of tasting.
-    const s = fly.sensors, c = s.crowd ?? [0, 0];
-    const prediction = fly.mb.run(fly.mb.encode((s.left[0] + s.right[0]) / 2, (s.left[1] + s.right[1]) / 2, (c[0] + c[1]) / 2));
+    const s = fly.sensors, c = s.crowd ?? [0, 0], sc = s.c ?? [0, 0];
+    const prediction = fly.mb.run(fly.mb.encode((s.left[0] + s.right[0]) / 2, (s.left[1] + s.right[1]) / 2, (c[0] + c[1]) / 2, (sc[0] + sc[1]) / 2));
     if (this.learning) fly.mb.learn(reward, prediction);
     fly.last = { prediction, error: reward - prediction, reward };
     this.refreshLearned(fly);
@@ -726,6 +731,7 @@ class Lab implements LabEngine {
       reward: fly.last.reward,
       error: fly.last.error,
       crowdValue: fly.learned[2],
+      valueC: fly.learned[3],
       kcActive: fly.kcActive,
       mbon: { ...fly.valence },
       motor: [...fly.action] as [number, number, number, number, number],
@@ -741,7 +747,7 @@ class Lab implements LabEngine {
       feedingProgress: fly.stopTotal > 0 ? clamp((fly.stopTotal - fly.stopRemaining) / fly.stopTotal, 0, 1) : 0,
       meals: fly.meals, hunger: fly.hunger, energy: fly.energy,
       lunges: fly.lunges, lungeHits: fly.lungeHits, knockOffs: fly.knockOffs,
-      valueA: fly.learned[0], valueB: fly.learned[1], crowdValue: fly.learned[2],
+      valueA: fly.learned[0], valueB: fly.learned[1], valueC: fly.learned[3], crowdValue: fly.learned[2],
     };
   }
 
@@ -785,22 +791,28 @@ class Lab implements LabEngine {
 
   setRewardOdor(odor: Odor): void {
     this.rewardOdor = odor;
+    // Dishes with their own taste follow along: the ones that smell of `odor` become sugar, the rest bitter.
+    for (const it of this.items) if (itemIsFood(it.kind) && it.taste) it.taste = itemOdorOf(it.kind) === odor ? 'sugar' : 'bitter';
     this.lastEvent = `Reward reassigned to odour ${odor} (environment only; learned weights unchanged).`;
   }
 
-  condition(trials = 20): Snapshot {
+  condition(trials = 20, pair?: { sugar: Odor; bitter: Odor }): Snapshot {
     const requested = Number.isFinite(trials) ? Math.floor(trials) : 0;
     const safeTrials = clamp(requested, 0, 10_000);
     const fly = this.fly;
+    // Default pairing keeps the classic A/B alternation (A first) and the reward-odour rule.
+    const valid = pair && pair.sugar !== pair.bitter && ['A', 'B', 'C'].includes(pair.sugar) && ['A', 'B', 'C'].includes(pair.bitter);
+    const order: Odor[] = valid ? [pair!.sugar, pair!.bitter] : ['A', 'B'];
+    const sugar: Odor = valid ? pair!.sugar : this.rewardOdor;
     for (let i = 0; i < safeTrials; i++) {
-      // Balanced, alternating exposures on a persistent counter (A, B, A, B, ... across calls).
-      const odor: Odor = fly.conditionExposures % 2 === 0 ? 'A' : 'B';
+      // Balanced, alternating exposures on a persistent counter (first, second, first, ... across calls).
+      const odor: Odor = order[fly.conditionExposures % 2];
       fly.conditionExposures += 1;
-      const reward = odor === this.rewardOdor ? 1 : -0.5;
-      const a = odor === 'A' ? PLUME_PEAK : 0, b = odor === 'B' ? PLUME_PEAK : 0;
+      const reward = odor === sugar ? 1 : -0.5;
+      const a = odor === 'A' ? PLUME_PEAK : 0, b = odor === 'B' ? PLUME_PEAK : 0, c = odor === 'C' ? PLUME_PEAK : 0;
       // The odour is presented to both antennae at the reference concentration.
-      fly.sensors = { left: [a, b], right: [a, b], crowd: [0, 0] };
-      const prediction = fly.mb.run(fly.mb.encode(a, b, 0));
+      fly.sensors = { left: [a, b], right: [a, b], crowd: [0, 0], c: [c, c] };
+      const prediction = fly.mb.run(fly.mb.encode(a, b, 0, c));
       if (this.learning) fly.mb.learn(reward, prediction);
       fly.last = { prediction, error: reward - prediction, reward };
       this.refreshLearned(fly);
@@ -878,7 +890,9 @@ class Lab implements LabEngine {
     const conflict = this.placementConflict(kind, cx, cz);
     if (conflict) { this.lastEvent = `Ignored addItem: ${conflict}.`; return null; }
     const uid = `item-${this.nextItemUid++}`;
-    this.items.push({ uid, kind, x: cx, z: cz, foodPortions: itemIsFood(kind) ? INITIAL_FOOD_PORTIONS : 0 });
+    const item: WorldItem = { uid, kind, x: cx, z: cz, foodPortions: itemIsFood(kind) ? INITIAL_FOOD_PORTIONS : 0 };
+    if (itemIsFood(kind)) item.taste = itemOdorOf(kind) === this.rewardOdor ? 'sugar' : 'bitter';
+    this.items.push(item);
     for (const fly of this.flies) this.refreshPassive(fly);
     this.lastEvent = `Placed ${kind} item at (${cx.toFixed(1)}, ${cz.toFixed(1)}).`;
     return uid;
@@ -916,7 +930,7 @@ class Lab implements LabEngine {
    * Changes an item's portions and/or which scent it carries (food stays food,
    * scent stays scent; rocks can't change). Never touches memory.
    */
-  editItem(uid: string, change: { kind?: WorldItemKind; foodPortions?: number }): boolean {
+  editItem(uid: string, change: { kind?: WorldItemKind; foodPortions?: number; taste?: Taste }): boolean {
     const item = this.items.find((it) => it.uid === uid);
     if (!item) { this.lastEvent = `Ignored editItem: no item with uid "${uid}".`; return false; }
     if (change.kind !== undefined) {
@@ -927,7 +941,9 @@ class Lab implements LabEngine {
       const n = change.foodPortions;
       if (!itemIsFood(change.kind ?? item.kind) || !Number.isInteger(n) || n < 0 || n > INITIAL_FOOD_PORTIONS) { this.lastEvent = `Ignored editItem: food portions must be an integer in 0..${INITIAL_FOOD_PORTIONS}.`; return false; }
     }
+    if (change.taste !== undefined && (!itemIsFood(change.kind ?? item.kind) || (change.taste !== 'sugar' && change.taste !== 'bitter'))) { this.lastEvent = 'Ignored editItem: only food has a taste (sugar or bitter).'; return false; }
     if (change.kind !== undefined) item.kind = change.kind;
+    if (change.taste !== undefined) item.taste = change.taste;
     if (change.foodPortions !== undefined) item.foodPortions = change.foodPortions;
     for (const fly of this.flies) this.refreshPassive(fly);
     this.lastEvent = `Edited ${item.uid}: ${item.kind}${itemIsFood(item.kind) ? `, ${item.foodPortions} portions` : ''}.`;
@@ -984,7 +1000,9 @@ class Lab implements LabEngine {
     if (this.items.length >= MAX_ITEMS) { this.lastEvent = `Ignored restoreItem: maximum of ${MAX_ITEMS} placed items reached.`; return null; }
     const conflict = this.placementConflict(kind, x, z);
     if (conflict) { this.lastEvent = `Ignored restoreItem: ${conflict}.`; return null; }
-    this.items.push({ uid, kind, x, z, foodPortions });
+    const restored: WorldItem = { uid, kind, x, z, foodPortions };
+    if (itemIsFood(kind) && (item.taste === 'sugar' || item.taste === 'bitter')) restored.taste = item.taste;
+    this.items.push(restored);
     if (restoredNumber >= this.nextItemUid) this.nextItemUid = restoredNumber + 1;
     for (const fly of this.flies) this.refreshPassive(fly);
     this.lastEvent = `Restored ${kind} item ${uid} at (${x.toFixed(1)}, ${z.toFixed(1)}).`;
@@ -1005,30 +1023,38 @@ class Lab implements LabEngine {
     const trialsPerSeed = 40;
     const fly = this.fly;
     const naive = new MushroomBody(WIRING, this.kcFraction);
-    const correctChoice: 0 | 1 = this.rewardOdor === 'A' ? 0 : 1;
-    let trained = 0, baseline = 0, total = 0;
-    for (const seedValue of seeds) {
-      const evalRng = makeRng(seedValue);
-      for (let t = 0; t < trialsPerSeed; t++) {
-        const concA = (0.4 + evalRng() * 0.6) * (1 + (evalRng() - 0.5) * 2 * SENSOR_NOISE);
-        const concB = (0.4 + evalRng() * 0.6) * (1 + (evalRng() - 0.5) * 2 * SENSOR_NOISE);
-        const tie: 0 | 1 = evalRng() < 0.5 ? 0 : 1;
-        const t1: [number, number] = [fly.mb.probe(concA, 0, 0), fly.mb.probe(0, concB, 0)];
-        const t0: [number, number] = [naive.probe(concA, 0, 0), naive.probe(0, concB, 0)];
-        if (choose(t1, tie) === correctChoice) trained += 1;
-        if (choose(t0, tie) === correctChoice) baseline += 1;
-        total += 1;
+    const good = this.rewardOdor;
+    const probe = (mb: MushroomBody, odor: Odor, conc: number) => mb.probe(odor === 'A' ? conc : 0, odor === 'B' ? conc : 0, 0, odor === 'C' ? conc : 0);
+    // One forced choice per rival smell: the sugar smell vs each of the others.
+    const rivals = (['A', 'B', 'C'] as Odor[]).filter((o) => o !== good);
+    const pairs = rivals.map((rival) => {
+      let trained = 0, baseline = 0, total = 0;
+      for (const seedValue of seeds) {
+        const evalRng = makeRng(seedValue);
+        for (let t = 0; t < trialsPerSeed; t++) {
+          const cGood = (0.4 + evalRng() * 0.6) * (1 + (evalRng() - 0.5) * 2 * SENSOR_NOISE);
+          const cRival = (0.4 + evalRng() * 0.6) * (1 + (evalRng() - 0.5) * 2 * SENSOR_NOISE);
+          const tie: 0 | 1 = evalRng() < 0.5 ? 0 : 1;
+          if (choose([probe(fly.mb, good, cGood), probe(fly.mb, rival, cRival)], tie) === 0) trained += 1;
+          if (choose([probe(naive, good, cGood), probe(naive, rival, cRival)], tie) === 0) baseline += 1;
+          total += 1;
+        }
       }
-    }
+      return { rival, trainedSuccess: trained / total, baselineSuccess: baseline / total, total };
+    });
     this.feel(fly);
+    // Headline score stays the classic A-vs-B choice (or the first rival when C is the sugar smell).
+    const head = pairs.find((p) => p.rival === (good === 'A' ? 'B' : good === 'B' ? 'A' : 'A'))!;
     return {
-      trials: total,
-      trainedSuccess: total ? trained / total : 0,
-      baselineSuccess: total ? baseline / total : 0,
+      trials: head.total,
+      trainedSuccess: head.trainedSuccess,
+      baselineSuccess: head.baselineSuccess,
       seeds: seeds.length,
-      description: 'Scent-choice probe (not navigation): held-out, frozen, forced two-alternative choice between novel A/B concentrations, read from the selected fly\'s mushroom body, across 5 deterministic seeds; a naive mushroom body with the same wiring is the control.',
+      pairs: pairs.map(({ rival, trainedSuccess, baselineSuccess }) => ({ rival, trainedSuccess, baselineSuccess })),
+      description: 'Scent-choice probe (not navigation): held-out, frozen, forced two-alternative choice between the sugar smell and each rival at novel concentrations, read from the selected fly\'s mushroom body, across 5 deterministic seeds; a naive mushroom body with the same wiring is the control.',
     };
   }
+
 }
 
 export type { Lab };

@@ -63,3 +63,7 @@ body.no-scroll{overflow:hidden}.toast{z-index:60}
 .social-legend .lg-ateAfter{border-top-style:dotted}.social-legend .lg-fought{border-top-color:#c0553d}.social-legend .lg-bumped{border-top:2.5px dashed #c0553d}
 /* fixed-size arrowheads (set in markup) + a halo so fly names stay readable over arrows */
 #social-graph text{paint-order:stroke;stroke:#eef2e4;stroke-width:3.5px;stroke-linejoin:round;font-weight:600}
+/* Tighter object cards (same 44px hit area on touch via an invisible halo) */
+.world-item-label{min-height:0;min-width:0;padding:3px 8px;line-height:1.3;border-radius:6px}
+.world-item-label::after{content:'';position:absolute;inset:-6px}
+@media(pointer:coarse){.world-item-label::after{inset:-12px}}
