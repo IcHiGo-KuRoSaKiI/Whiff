@@ -79,6 +79,11 @@ export class FlyWorld {
   public onDrop: ((kind: WorldItemKind, x: number, z: number) => void) | null = null;
   public onRemove: ((uid: string) => void) | null = null;
   public onPlace: ((id: Odor, x: number, z: number) => void) | null = null;
+  /** Drag-to-move for the selected object: preview validity while dragging, commit on release. */
+  public canMove: ((uid: string, x: number, z: number) => boolean) | null = null;
+  public onMove: ((uid: string, x: number, z: number) => void) | null = null;
+  private drag: { uid: string; startX: number; startY: number; active: boolean; x: number; z: number; ok: boolean; ox: number; oz: number } | null = null;
+  private ghost = new THREE.Mesh(new THREE.RingGeometry(.9, 1.05, 40), new THREE.MeshBasicMaterial({ color: 0x3f8f3a, side: THREE.DoubleSide, transparent: true, opacity: .85, depthWrite: false }));
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: !phone, alpha: true, powerPreference: 'high-performance' });
@@ -145,10 +150,20 @@ export class FlyWorld {
     this.resize = new ResizeObserver(() => this.fit()); this.resize.observe(host); this.fit();
     // A tap selects/places; drags and multi-touch gestures never edit the world.
     const pointers = new Set<number>(); let startX = 0, startY = 0, moved = false;
-    this.renderer.domElement.addEventListener('pointerdown', e => { pointers.add(e.pointerId); if (pointers.size === 1) { startX = e.clientX; startY = e.clientY; moved = false; } else moved = true; }, { capture: true });
-    this.renderer.domElement.addEventListener('pointermove', e => { if (pointers.size && Math.hypot(e.clientX - startX, e.clientY - startY) > 9) moved = true; });
-    this.renderer.domElement.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); moved = true; });
-    this.renderer.domElement.addEventListener('pointerup', e => { const tap = pointers.size === 1 && !moved && e.button === 0; pointers.delete(e.pointerId); if (tap) this.place(e); });
+    this.ghost.rotation.x = -Math.PI / 2; this.ghost.visible = false; this.scene.add(this.ghost);
+    this.renderer.domElement.addEventListener('pointerdown', e => {
+      pointers.add(e.pointerId);
+      if (pointers.size === 1) { startX = e.clientX; startY = e.clientY; moved = false; this.maybeStartDrag(e); }
+      else { moved = true; this.cancelDrag(); }
+    }, { capture: true });
+    this.renderer.domElement.addEventListener('pointermove', e => { if (pointers.size && Math.hypot(e.clientX - startX, e.clientY - startY) > 9) moved = true; this.dragMove(e); });
+    this.renderer.domElement.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); moved = true; this.cancelDrag(); });
+    this.renderer.domElement.addEventListener('pointerup', e => {
+      const tap = pointers.size === 1 && !moved && e.button === 0; pointers.delete(e.pointerId);
+      if (this.drag?.active) { this.endDrag(); return; }
+      this.cancelDrag();
+      if (tap) this.place(e);
+    });
     this.renderer.domElement.addEventListener('dragover', e => { if (this.placement) e.preventDefault(); });
     this.renderer.domElement.addEventListener('drop', e => { e.preventDefault(); this.place(e); });
   }
@@ -276,7 +291,7 @@ export class FlyWorld {
       if (!rig) { rig = this.createFly(f); this.rigs.set(f.id, rig); }
       this.pose(rig, f, s, realTime);
     }
-    s.sources.forEach((source, i) => { this.dishes[i].position.set(source.x, .10, source.z); this.plumes[i].position.x = source.x; this.plumes[i].position.z = source.z; this.foodMeshes[i].forEach((food, j) => food.visible = j < (source.foodPortions ?? 6)); });
+    this.dishes.forEach((dish, i) => { const source = s.sources[i]; dish.visible = !!source; this.plumes[i].visible = this.showPlumes && !!source; if (!source) return; dish.position.set(source.x, .10, source.z); this.plumes[i].position.x = source.x; this.plumes[i].position.z = source.z; this.foodMeshes[i].forEach((food, j) => food.visible = j < (source.foodPortions ?? 6)); });
     this.markMeshes.forEach((mesh, i) => {
       const mark = s.marks[i]; mesh.visible = this.showPlumes && !!mark;
       if (mark) { mesh.position.set(mark.x, .07 + i * .0005, mark.z); (mesh.material as THREE.MeshBasicMaterial).opacity = .32 * mark.strength; }
@@ -350,6 +365,49 @@ export class FlyWorld {
   }
 
   drawCalls() { return this.renderer.info.render.calls; }
+
+  /** Grabbing the selected object (or its label) starts a potential drag; the orbit stays off until release. */
+  private maybeStartDrag(e: PointerEvent) {
+    if (this.placement || !this.selectedItem || !this.snapshot) return;
+    const it = this.snapshot.items.find(i => i.uid === this.selectedItem); if (!it) return;
+    const rect = this.renderer.domElement.getBoundingClientRect(), p = new THREE.Vector3(it.x, .3, it.z).project(this.camera);
+    const d = Math.hypot(rect.left + (p.x * .5 + .5) * rect.width - e.clientX, rect.top + (-p.y * .5 + .5) * rect.height - e.clientY);
+    if (d > (e.pointerType === 'touch' ? 44 : 30)) return;
+    this.startDrag(it.uid, e);
+  }
+  startDrag(uid: string, e: PointerEvent) {
+    const it = this.snapshot?.items.find(i => i.uid === uid); if (!it) return;
+    // Keep the grab offset so the object doesn't jump to the pointer (labels float above their object).
+    const g = this.groundAt(e.clientX, e.clientY);
+    this.drag = { uid, startX: e.clientX, startY: e.clientY, active: false, x: it.x, z: it.z, ok: true, ox: g ? it.x - g.x : 0, oz: g ? it.z - g.z : 0 };
+    this.controls.enabled = false; this.following = false;
+  }
+  dragMove(e: PointerEvent) {
+    const d = this.drag; if (!d) return;
+    if (!d.active && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 8) return;
+    d.active = true;
+    const p = this.groundAt(e.clientX, e.clientY); if (!p) return;
+    const snap = (v: number) => THREE.MathUtils.clamp(Math.round(v * 2) / 2, -ITEM_BOUND, ITEM_BOUND);
+    d.x = snap(p.x + d.ox); d.z = snap(p.z + d.oz); d.ok = this.canMove?.(d.uid, d.x, d.z) ?? true;
+    this.ghost.visible = true; this.ghost.position.set(d.x, .09, d.z);
+    (this.ghost.material as THREE.MeshBasicMaterial).color.set(d.ok ? 0x3f8f3a : 0xc0553d);
+  }
+  private groundAt(clientX: number, clientY: number): THREE.Vector3 | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.raycaster.setFromCamera(new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1), this.camera);
+    const p = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : null;
+  }
+  private endDrag() {
+    const d = this.drag; this.cancelDrag();
+    if (d?.active) this.onMove?.(d.uid, d.x, d.z);
+  }
+  cancelDrag() {
+    if (!this.drag) return;
+    this.drag = null; this.ghost.visible = false;
+    if (!this.placement) this.controls.enabled = true;
+  }
+  get dragging() { return !!this.drag?.active; }
   setPlumes(enabled: boolean) { this.showPlumes = enabled; this.plumes.forEach(p => p.visible = enabled); this.itemViews.forEach(v => { if (v.plume) v.plume.visible = enabled; }); }
   setTrace(enabled: boolean) { this.trace = enabled; }
   follow() { this.following = true; }
@@ -400,13 +458,21 @@ export class FlyWorld {
           const index = item.kind.endsWith('a') ? 0 : 1;
           plume = new THREE.Mesh(this.plumes[index].geometry, (this.plumes[index].material as THREE.ShaderMaterial).clone()); plume.rotation.x = -Math.PI / 2; plume.position.y = .064; plume.visible = this.showPlumes; group.add(plume);
         }
-        const label = document.createElement('button'); label.type = 'button'; label.className = 'world-item-label'; label.onclick = () => this.onSelect?.(item.uid); label.setAttribute('aria-pressed', 'false'); this.itemLabels.append(label);
+        const label = document.createElement('button'); label.type = 'button'; label.className = 'world-item-label'; label.onclick = () => { if (!this.dragging) this.onSelect?.(item.uid); }; label.setAttribute('aria-pressed', 'false'); this.itemLabels.append(label);
+        // A selected object's label is also a drag handle (touch has no hover, so give a big grab target).
+        label.addEventListener('pointerdown', e => { if (this.selectedItem !== item.uid) return; label.setPointerCapture(e.pointerId); this.startDrag(item.uid, e); });
+        label.addEventListener('pointermove', e => this.dragMove(e));
+        label.addEventListener('pointerup', () => { if (this.drag?.active) this.endDrag(); else this.cancelDrag(); });
+        label.addEventListener('pointercancel', () => this.cancelDrag());
         view = { group, food, plume, label }; this.itemViews.set(item.uid, view); this.scene.add(group);
       }
-      view.group.position.set(item.x, 0, item.z); view.food.forEach((mesh, i) => mesh.visible = i < item.foodPortions);
-      const pos = this.project(item.x, .95, item.z); view.label.style.left = `${pos.left}px`; view.label.style.top = `${pos.top}px`;
+      const dragged = this.drag?.active && this.drag.uid === item.uid;
+      view.group.position.set(dragged ? this.drag!.x : item.x, dragged ? .25 : 0, dragged ? this.drag!.z : item.z); view.food.forEach((mesh, i) => mesh.visible = i < item.foodPortions);
+      const pos = dragged ? this.project(this.drag!.x, 1.2, this.drag!.z) : this.project(item.x, .95, item.z); view.label.style.left = `${pos.left}px`; view.label.style.top = `${pos.top}px`;
       view.label.hidden = !pos.visible; view.label.classList.toggle('selected', item.uid === this.selectedItem); view.label.setAttribute('aria-pressed', String(item.uid === this.selectedItem));
-      view.label.textContent = item.kind === 'rock' ? 'Rock' : `${item.kind.startsWith('food') ? 'Food' : 'Scent'} ${item.kind.endsWith('a') ? 'A' : 'B'}${item.kind.startsWith('food') ? ` · ${item.foodPortions}` : ''}`;
+      view.label.textContent = item.kind === 'rock' ? 'Rock' : `${item.kind.startsWith('food') ? 'Food' : 'Smell'} ${item.kind.endsWith('a') ? 'A' : 'B'}${item.kind.startsWith('food') ? ` · ${item.foodPortions}` : ''}`;
+      // Kind can change in place (A ⇄ B): recolour the smell cloud to match.
+      if (view.plume) (view.plume.material as THREE.ShaderMaterial).uniforms.uColor.value.set(item.kind.endsWith('a') ? '#f0cb78' : '#83b5d4');
     }
   }
 }

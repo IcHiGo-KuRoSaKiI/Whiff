@@ -78,6 +78,8 @@ export interface LabOptions {
   regrow?: boolean;
   /** Per-device mushroom-body size and tick rate (defaults to the full circuit at 10 Hz). */
   brain?: { kcFraction?: number; hz?: number };
+  /** 'items' turns the two starter dishes into ordinary movable/removable food items (the app does this). */
+  starterDishes?: 'sources' | 'items';
   /** Maximum flies allowed in this lab (default 12, clamped to 1..12). */
   maxFlies?: number;
 }

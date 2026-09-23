@@ -110,7 +110,11 @@ export interface CircuitView {
   glomeruli: string[]; glom: Float32Array; pn: Float32Array; kc: Float32Array; mbon: Float32Array;
   mbonSign: number[]; mbonTypes: string[]; obs: Float32Array;
 }
-export type WhiffLab = LabEngine & { advance(dt: number): void; circuit(): CircuitView };
+export type WhiffLab = LabEngine & {
+  advance(dt: number): void; circuit(): CircuitView;
+  moveItem(uid: string, x: number, z: number): boolean;
+  editItem(uid: string, change: { kind?: WorldItemKind; foodPortions?: number }): boolean;
+};
 export type BrainTier = { name: 'full' | 'lite' | 'minimal'; kcFraction: number; hz: number; maxFlies: number };
 const DEFAULT_POLICY = (policyJson as { params: number[] }).params;
 
@@ -188,6 +192,11 @@ class Lab implements LabEngine {
     this.rng = makeRng(seed >>> 0);
     this.policy = new MovementPolicy(opts.policy ?? DEFAULT_POLICY);
     this.regrow = !!opts.regrow;
+    if (opts.starterDishes === 'items') {
+      // Starter dishes as ordinary objects: same smell, same food, but movable, editable and removable.
+      for (const src of this.sources) this.items.push({ uid: `item-${this.nextItemUid++}`, kind: src.id === 'A' ? 'food-a' : 'food-b', x: src.x, z: src.z, foodPortions: INITIAL_FOOD_PORTIONS });
+      this.sources = [];
+    }
     const requestedFraction = opts.brain?.kcFraction ?? 1;
     const requestedHz = opts.brain?.hz ?? 10;
     const requestedMaxFlies = opts.maxFlies ?? MAX_FLIES;
@@ -717,6 +726,10 @@ class Lab implements LabEngine {
       const [first, second] = this.sources;
       [first.x, second.x] = [second.x, first.x];
       [first.z, second.z] = [second.z, first.z];
+    } else {
+      // Starter dishes live as items: swap the first A food with the first B food.
+      const a = this.items.find((it) => it.kind === 'food-a'), b = this.items.find((it) => it.kind === 'food-b');
+      if (a && b) { [a.x, b.x] = [b.x, a.x]; [a.z, b.z] = [b.z, a.z]; }
     }
     for (const fly of this.flies) this.refreshPassive(fly);
     this.lastEvent = 'Source locations swapped.';
@@ -757,9 +770,9 @@ class Lab implements LabEngine {
     return uid;
   }
 
-  private placementConflict(kind: WorldItemKind, cx: number, cz: number): string | null {
+  private placementConflict(kind: WorldItemKind, cx: number, cz: number, ignore?: WorldItem): string | null {
     const dist = (ax: number, az: number, bx: number, bz: number) => Math.hypot(ax - bx, az - bz);
-    for (const it of this.items) if (dist(cx, cz, it.x, it.z) < ITEM_MIN_SEPARATION) return 'overlaps an existing item';
+    for (const it of this.items) if (it !== ignore && dist(cx, cz, it.x, it.z) < ITEM_MIN_SEPARATION) return 'overlaps an existing item';
     if (kind === 'rock') {
       for (const f of this.flies) {
         if (f.body.y < ROCK_TOP && dist(cx, cz, f.body.x, f.body.z) < ROCK_BLOCK_DISTANCE) return 'rock would overlap the fly';
@@ -767,6 +780,44 @@ class Lab implements LabEngine {
       for (const s of this.sources) if (dist(cx, cz, s.x, s.z) < ITEM_MIN_SEPARATION) return 'rock would overlap a base dish';
     }
     return null;
+  }
+
+  /** Moves an item. Same bounds and spacing rules as placing it; refused moves change nothing. */
+  moveItem(uid: string, x: number, z: number): boolean {
+    const item = this.items.find((it) => it.uid === uid);
+    if (!item) { this.lastEvent = `Ignored moveItem: no item with uid "${uid}".`; return false; }
+    if (!Number.isFinite(x) || !Number.isFinite(z)) { this.lastEvent = 'Ignored moveItem: coordinates must be finite.'; return false; }
+    const cx = clamp(x, -ITEM_BOUND, ITEM_BOUND), cz = clamp(z, -ITEM_BOUND, ITEM_BOUND);
+    const conflict = this.placementConflict(item.kind, cx, cz, item);
+    if (conflict) { this.lastEvent = `Ignored moveItem: ${conflict}.`; return false; }
+    item.x = cx; item.z = cz;
+    // A fly eating from a dish that just moved away loses it.
+    for (const fly of this.flies) if (fly.eatingFrom === item && Math.hypot(fly.body.x - cx, fly.body.z - cz) > CONTACT_RADIUS) fly.eatingFrom = null;
+    for (const fly of this.flies) this.refreshPassive(fly);
+    this.lastEvent = `Moved ${item.kind} to (${cx.toFixed(1)}, ${cz.toFixed(1)}).`;
+    return true;
+  }
+
+  /**
+   * Changes an item's portions and/or which scent it carries (food stays food,
+   * scent stays scent; rocks can't change). Never touches memory.
+   */
+  editItem(uid: string, change: { kind?: WorldItemKind; foodPortions?: number }): boolean {
+    const item = this.items.find((it) => it.uid === uid);
+    if (!item) { this.lastEvent = `Ignored editItem: no item with uid "${uid}".`; return false; }
+    if (change.kind !== undefined) {
+      const family = (k: WorldItemKind) => (k === 'rock' ? 'rock' : k.startsWith('food') ? 'food' : 'scent');
+      if (!VALID_KINDS.includes(change.kind) || family(change.kind) !== family(item.kind)) { this.lastEvent = 'Ignored editItem: can only swap A and B within food or within scent.'; return false; }
+    }
+    if (change.foodPortions !== undefined) {
+      const n = change.foodPortions;
+      if (!itemIsFood(change.kind ?? item.kind) || !Number.isInteger(n) || n < 0 || n > INITIAL_FOOD_PORTIONS) { this.lastEvent = `Ignored editItem: food portions must be an integer in 0..${INITIAL_FOOD_PORTIONS}.`; return false; }
+    }
+    if (change.kind !== undefined) item.kind = change.kind;
+    if (change.foodPortions !== undefined) item.foodPortions = change.foodPortions;
+    for (const fly of this.flies) this.refreshPassive(fly);
+    this.lastEvent = `Edited ${item.uid}: ${item.kind}${itemIsFood(item.kind) ? `, ${item.foodPortions} portions` : ''}.`;
+    return true;
   }
 
   removeItem(uid: string): void {

@@ -26,9 +26,10 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
   <div class="lab-layout">
     <section class="world-panel" aria-label="Fly world">
       <div class="world-top"><div class="world-status"><span class="status-dot"></span><strong id="run-state">Exploring</strong><span class="time-code" id="time">00:00</span><span class="meal-count" id="meals">0 bites</span></div><span class="world-caption">THE ROOM · 32 × 32 × 8</span><button class="icon-button light" id="full-world" aria-label="Expand arena">${icon('scan')}</button></div>
-      <div class="world" id="world"><div class="feeding-label" hidden></div><div class="source-labels" aria-hidden="true"><span data-source="A">A</span><span data-source="B">B</span></div><div class="world-failure" hidden id="webgl-failure">This browser could not start WebGL.<br>Try a browser with hardware acceleration enabled. The learning controls still work.</div></div>
+      <div class="world" id="world"><div class="feeding-label" hidden></div><div class="world-failure" hidden id="webgl-failure">This browser could not start WebGL.<br>Try a browser with hardware acceleration enabled. The learning controls still work.</div></div>
+      <div class="fs-transport" role="group" aria-label="Simulation speed"><button class="fs-play" id="fs-play" aria-pressed="false"></button><span class="fs-label">Speed</span><div class="fs-speed"><button data-fs-speed="1" class="active" aria-pressed="true">1×</button><button data-fs-speed="2" aria-pressed="false">2×</button><button data-fs-speed="5" aria-pressed="false">5×</button></div></div>
       <div class="world-controls"><div class="camera-controls" role="group" aria-label="Camera"><button class="active" id="overview">${icon('orbit')} Overview</button><button id="follow">${icon('crosshair')} Follow fly</button><button id="top-view" aria-label="Top view">${icon('grid-2x2')} Top view</button></div><button class="field-toggle" id="plumes" aria-pressed="false">${icon('eye')} Reveal scent</button></div>
-      <div class="world-bottom"><span id="world-hint">Drag to orbit · tap a fly to look inside</span><span id="observer-label">Scent is invisible to the fly.</span></div>
+      <div class="world-bottom"><span id="world-hint">Drag to orbit · tap a fly to look inside</span><span id="observer-label">Every food smells. Flies can't see it, only smell it.</span></div>
       <div class="arena-caption"><span>${icon('wind')} <strong>No map, no script.</strong> Smell, a blurry sense of who's nearby, and touch.</span><label class="trace-label"><input type="checkbox" id="trace" checked> Show trail</label></div>
       <div class="fly-roster" role="group" aria-label="Flies"><div class="roster-list" id="roster"></div><div class="roster-actions"><button id="add-fly">+ Add a fly</button><button id="remove-fly">Remove selected</button></div></div>
     </section>
@@ -49,10 +50,10 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
 
   <section class="experiment-bar" aria-label="Simulation controls"><div class="transport"><button class="play-button" id="play">${icon('pause')}<span>Pause</span></button><button class="icon-button" id="reset-position" aria-label="Return fly to starting position">${icon('rotate-ccw')}</button><span class="control-divider"></span><label class="speed-control">Speed <select id="speed" aria-label="Simulation speed"><option value="1">1×</option><option value="2">2×</option><option value="5">5×</option></select></label></div><p class="event-text" id="event">Three flies, fresh brains. None of them knows which smell means food yet.</p><label class="learning-toggle"><input type="checkbox" id="learning" checked><span class="switch"></span> Learning on</label></section>
   <section class="world-workbench" aria-label="Build your world"><div class="world-shelf-title"><div><h2>Make the world your experiment.</h2><p>Choose an object, then click the ground—or drag it into the arena.</p></div><output id="item-count">0 / 16 objects</output></div><div class="object-shelf">
-  <button draggable="true" data-drop="food-a">${icon('leaf')}<span>Food · A<small>Six bites, scent A</small></span></button><button draggable="true" data-drop="food-b">${icon('leaf')}<span>Food · B<small>Six bites, scent B</small></span></button><button draggable="true" data-drop="scent-a">${icon('wind')}<span>Scent drop · A<small>Smell without food</small></span></button><button draggable="true" data-drop="scent-b">${icon('wind')}<span>Scent drop · B<small>Smell without food</small></span></button><button draggable="true" data-drop="rock">${icon('orbit')}<span>Rock<small>A physical obstacle</small></span></button></div><div class="placement-bar"><p id="placement-message" role="status">Food follows your reward association below. Rocks block movement, not scent.</p><button id="cancel-placement" hidden>Cancel placement</button><button id="remove-object">Remove an object</button><button id="clear-objects">Clear additions</button></div><details class="world-inventory"><summary>Placed objects & keyboard placement</summary><div id="item-inventory"></div><form id="coordinate-place"><label>Object <select id="object-kind"><option value="food-a">Food A</option><option value="food-b">Food B</option><option value="scent-a">Scent A</option><option value="scent-b">Scent B</option><option value="rock">Rock</option></select></label><label>X <input id="object-x" type="number" min="-15" max="15" step=".5" value="-3" required></label><label>Z <input id="object-z" type="number" min="-15" max="15" step=".5" value="3" required></label><button type="submit">Place object</button></form></details></section>
+  <button draggable="true" data-drop="food-a">${icon('leaf')}<span>Food · A<small>Six bites, smells of A</small></span></button><button draggable="true" data-drop="food-b">${icon('leaf')}<span>Food · B<small>Six bites, smells of B</small></span></button><button draggable="true" data-drop="scent-a">${icon('wind')}<span>Smell · A<small>Smell of A, no food</small></span></button><button draggable="true" data-drop="scent-b">${icon('wind')}<span>Smell · B<small>Smell of B, no food</small></span></button><button draggable="true" data-drop="rock">${icon('orbit')}<span>Rock<small>A physical obstacle</small></span></button></div><div class="placement-bar"><p id="placement-message" role="status">Every food gives off its own smell. Tap anything, even the starter dishes, to move, edit or remove it.</p><button id="cancel-placement" hidden>Cancel placement</button><button id="remove-object">Remove an object</button><button id="starter-dishes">Starter dishes back</button><button id="clear-objects">Clear everything</button></div><details class="world-inventory"><summary>Placed objects & keyboard placement</summary><div id="item-inventory"></div><form id="coordinate-place"><label>Object <select id="object-kind"><option value="food-a">Food A</option><option value="food-b">Food B</option><option value="scent-a">Scent A</option><option value="scent-b">Scent B</option><option value="rock">Rock</option></select></label><label>X <input id="object-x" type="number" min="-15" max="15" step=".5" value="-3" required></label><label>Z <input id="object-z" type="number" min="-15" max="15" step=".5" value="3" required></label><button type="submit">Place object</button></form></details></section>
 
   <section class="experiment-section" aria-label="Learning experiment"><div class="experiment-intro"><h2>Teach a scent.<br> Change a mind.</h2><p>Pick a fly, pair a scent with food, then let it loose and see if the others catch on. Teaching goes to the selected fly only.</p><button class="text-button" id="guide">A 60-second walkthrough ${icon('arrow-up-right')}</button></div>
-    <div class="conditioning"><div class="section-line"><h3>Reward association</h3>${icon('flask-conical')}</div><p>The chosen scent predicts food.<br>The other predicts an unpleasant taste.</p><div class="reward-selector" role="group" aria-label="Rewarded scent"><button id="reward-a" class="selected" aria-pressed="true"><span class="odor-a">A</span> Scent A ${icon('check')}</button><button id="reward-b" aria-pressed="false"><span class="odor-b">B</span> Scent B ${icon('check')}</button></div><button class="primary-button" id="condition">${icon('leaf')} <b id="condition-label">Teach Pip</b> <span>20 trials</span></button><p class="microcopy">Smell, then dopamine. Real synapses change.</p><div class="secondary-actions"><button id="swap">${icon('arrow-left-right')} Swap locations</button><button id="reset-memory">${icon('rotate-ccw')} Reset memory</button></div><div class="food-actions"><span id="food-remaining">12 portions in the arena</span><button id="refill">Refill dishes</button></div><div class="move-actions"><span>Reposition a source</span><button id="move-a">A ${icon('move-up-right')}</button><button id="move-b">B ${icon('move-up-right')}</button></div></div>
+    <div class="conditioning"><div class="section-line"><h3>Reward association</h3>${icon('flask-conical')}</div><p>The chosen scent predicts food.<br>The other predicts an unpleasant taste.</p><div class="reward-selector" role="group" aria-label="Rewarded scent"><button id="reward-a" class="selected" aria-pressed="true"><span class="odor-a">A</span> Scent A ${icon('check')}</button><button id="reward-b" aria-pressed="false"><span class="odor-b">B</span> Scent B ${icon('check')}</button></div><button class="primary-button" id="condition">${icon('leaf')} <b id="condition-label">Teach Pip</b> <span>20 trials</span></button><p class="microcopy">Smell, then dopamine. Real synapses change.</p><div class="secondary-actions"><button id="swap">${icon('arrow-left-right')} Swap locations</button><button id="reset-memory">${icon('rotate-ccw')} Reset memory</button></div><div class="food-actions"><span id="food-remaining">12 portions in the arena</span><button id="refill">Refill dishes</button></div><div class="move-actions"><span>To move a dish: tap it, then drag it.</span></div></div>
     <div class="record"><div class="section-line"><h3>The learning record</h3><span id="trial-count">0 trials</span></div><div class="chart-legend"><span><i class="a"></i> Scent A</span><span><i class="b"></i> Scent B</span><span>Learned value</span></div><canvas id="history" aria-label="Learned scent values over conditioning trials" role="img"></canvas><div class="probe"><div><strong id="probe-title">Does the preference transfer?</strong><p id="probe-detail">Probe new scent concentrations with learning frozen.</p></div><button id="evaluate">Test memory ${icon('arrow-up-right')}</button></div><div id="evaluation" hidden></div></div>
   </section>
   <section class="social-section" aria-label="Who's around whom"><div class="social-intro"><h2>Who's around whom.</h2><p>I never coded "follow" or "fight". This just counts what happened: who ate where another fly had just eaten, and who bumped into a fly that was eating.</p><p class="social-note" id="social-note">Nothing yet. Give it a minute.</p></div><svg id="social-graph" viewBox="0 0 320 260" role="img" aria-label="Relationship graph between flies"></svg><div class="social-table" id="social-table"></div></section>
@@ -72,7 +73,7 @@ try{world=new FlyWorld($('world'));}catch(error){$('webgl-failure').hidden=false
 const { createLab, benchmarkBrain, pickBrainTier } = await import('./simulation/engine');
 const msPerPass=benchmarkBrain();
 const tier=pickBrainTier(msPerPass,matchMedia('(max-width: 760px), (pointer: coarse)').matches);
-const lab:WhiffLab=createLab(42,{flies:3,regrow:true,brain:{kcFraction:tier.kcFraction,hz:tier.hz},maxFlies:tier.maxFlies});
+const lab:WhiffLab=createLab(42,{flies:3,regrow:true,starterDishes:'items',brain:{kcFraction:tier.kcFraction,hz:tier.hz},maxFlies:tier.maxFlies});
 if(tier.name!=='full'){
   const kept=lab.circuit().kc.length.toLocaleString('en-US');
   document.querySelector('.panel-description')!.append(` ${tier.name==='lite'?'Lite':'Minimal'} mode: this fly runs ${kept} of its 2,597 Kenyon cells; everything else is the full circuit.`);
@@ -83,7 +84,7 @@ let learningPage=false;
 let last=performance.now(),accumulator=0,lastUI=0,toastTimer=0;
 const signed=(v:number)=>(v>=0?'+':'')+v.toFixed(2);
 function notify(message:string){$('toast').textContent=message;$('toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>$('toast').classList.remove('visible'),4300);}
-function playback(){ $('play').innerHTML=`${icon(running?'pause':'play')}<span>${running?'Pause':'Resume'}</span>`;$('run-state').textContent=running?'Exploring':'Paused';document.querySelector('.status-dot')?.classList.toggle('paused',!running);refreshIcons();}
+function playback(){ $('play').innerHTML=`${icon(running?'pause':'play')}<span>${running?'Pause':'Resume'}</span>`;$('fs-play').innerHTML=`${icon(running?'pause':'play')}<span>${running?'Pause':'Play'}</span>`;$('fs-play').setAttribute('aria-pressed',String(!running));$('run-state').textContent=running?'Exploring':'Paused';document.querySelector('.status-dot')?.classList.toggle('paused',!running);refreshIcons();}
 playback();
 function update(s:Snapshot){
   updateInventory(s);
@@ -123,7 +124,10 @@ function loop(now:number){
 }
 requestAnimationFrame(loop);
 $('play').onclick=()=>{running=!running;playback();};
-$('speed').onchange=e=>speed=Number((e.target as HTMLSelectElement).value);
+function setSpeed(v:number){speed=v;$<HTMLSelectElement>('speed').value=String(v);refreshSelects();document.querySelectorAll<HTMLButtonElement>('[data-fs-speed]').forEach(b=>{const on=Number(b.dataset.fsSpeed)===v;b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on));});}
+$('speed').onchange=e=>setSpeed(Number((e.target as HTMLSelectElement).value));
+$('fs-play').onclick=()=>{running=!running;playback();};
+document.querySelectorAll<HTMLButtonElement>('[data-fs-speed]').forEach(b=>b.onclick=()=>setSpeed(Number(b.dataset.fsSpeed)));
 $('reset-position').onclick=()=>{lab.resetPosition();world?.clearTrail();notify('Everyone back to their start spot. Memories kept.');};
 $('learning').onchange=e=>{const enabled=(e.target as HTMLInputElement).checked;lab.setLearning(enabled);const label=document.querySelector('.learning-toggle')!;label.lastChild!.textContent=enabled?' Learning on':' Learning frozen';notify(enabled?'Learning resumed. New rewards can change scent values.':'Memory frozen. The fly can still sense and move.');update(lab.snapshot());};
 $('trace').onchange=e=>world?.setTrace((e.target as HTMLInputElement).checked);
@@ -131,8 +135,16 @@ function cameraMode(mode:string){document.querySelectorAll('.camera-controls but
 $('overview').onclick=()=>{world?.overview();cameraMode('overview');};
 $('follow').onclick=()=>{world?.follow();cameraMode('follow');};
 $('top-view').onclick=()=>{world?.topView();cameraMode('top-view');};
-$('plumes').onclick=()=>{showPlumes=!showPlumes;world?.setPlumes(showPlumes);$('plumes').setAttribute('aria-pressed',String(showPlumes));$('plumes').innerHTML=`${icon(showPlumes?'eye-off':'eye')} ${showPlumes?'Hide scent':'Reveal scent'}`;$('observer-label').textContent=showPlumes?'Illustrative overlay · for human eyes only':'Scent is invisible to the fly.';refreshIcons();};
-$('full-world').onclick=async()=>{const panel=document.querySelector('.world-panel') as HTMLElement;try{if(document.fullscreenElement)await document.exitFullscreen();else await panel.requestFullscreen();}catch{notify('Fullscreen is unavailable in this browser.');}};
+$('plumes').onclick=()=>{showPlumes=!showPlumes;world?.setPlumes(showPlumes);$('plumes').setAttribute('aria-pressed',String(showPlumes));$('plumes').innerHTML=`${icon(showPlumes?'eye-off':'eye')} ${showPlumes?'Hide scent':'Reveal scent'}`;$('observer-label').textContent=showPlumes?'Each food and smell drop gives off its own cloud · you see it, flies only smell it':'Every food smells. Flies can\'t see it, only smell it.';refreshIcons();};
+$('full-world').onclick=async()=>{
+  const panel=document.querySelector('.world-panel') as HTMLElement;
+  if(panel.classList.contains('pseudo-fs')){panel.classList.remove('pseudo-fs');document.body.classList.remove('no-scroll');return;}
+  try{if(document.fullscreenElement)await document.exitFullscreen();else if(panel.requestFullscreen)await panel.requestFullscreen();else throw new Error('no fullscreen');}
+  // iPhone Safari can't fullscreen a div, so fake it: pin the panel over the page.
+  catch{panel.classList.add('pseudo-fs');document.body.classList.add('no-scroll');}
+};
+// Toasts must live inside the fullscreen element to be visible there.
+document.addEventListener('fullscreenchange',()=>{(document.fullscreenElement??document.body).append($('toast'));});
 function invalidateProbe(){ $('evaluation').hidden=true; }
 for(const odor of ['A','B'] as const)$(`reward-${odor.toLowerCase()}`).onclick=()=>{lab.setRewardOdor(odor);invalidateProbe();notify(`Scent ${odor} now predicts food. Existing memory is unchanged—train again to reverse it.`);update(lab.snapshot());};
 $('condition').onclick=()=>{
@@ -149,8 +161,7 @@ $('condition').onclick=()=>{
 $('refill').onclick=()=>{if(typeof lab.refillFood==='function'){lab.refillFood();notify('Dishes refilled. Learned memory is unchanged.');update(lab.snapshot());}};
 $('swap').onclick=()=>{lab.swapSources();world?.clearTrail();notify('Sources swapped. The controller still receives scent concentrations only.');};
 $('reset-memory').onclick=()=>{lab.resetMemory();invalidateProbe();notify('Wiped this fly\'s memory. Its synapses are back to how FlyWire drew them.');update(lab.snapshot());};
-for(const odor of ['A','B'] as const)$(`move-${odor.toLowerCase()}`).onclick=()=>{if(!world){notify('Moving sources requires WebGL. Try Swap locations instead.');return;}endPlacement();world.placeSource(odor);$('world-hint').textContent=`Click inside the arena to place scent ${odor} · Esc to cancel`;notify(`Click the ground to move scent ${odor}.`);};
-if(world)world.onPlace=(id,x,z)=>{lab.moveSource(id,x,z);$('world-hint').textContent='Drag to orbit · scroll to explore';notify(`Scent ${id} moved. No location data is sent to the controller.`);};
+
 window.addEventListener('keydown',e=>{if(e.key==='Escape'){world?.placeSource(null);$('world-hint').textContent='Drag to orbit · scroll to explore';}if(e.code==='Space'&&e.target===document.body&&!learningPage){e.preventDefault();running=!running;playback();}});
 $('evaluate').onclick=()=>{
   const r=lab.evaluate();$('evaluation').hidden=false;$('evaluation').innerHTML=`<div class="test-scores"><span>Memory at test <strong>${Math.round(r.trainedSuccess*100)}%</strong></span><span>Untrained control <strong>${Math.round(r.baselineSuccess*100)}%</strong></span></div><p>${r.trials} scent-choice probes · ${r.seeds} seeds · tested at trial ${lab.snapshot().trial}</p><p class="evaluation-description"></p>`;
@@ -176,30 +187,82 @@ const workbench=document.querySelector<HTMLElement>('.world-workbench')!;panel.a
 // Overlays live inside the arena so they anchor to its bottom edge, not the stage's (which grows in fullscreen).
 const worldEl=$('world');worldEl.append(document.querySelector('.world-controls')!,document.querySelector('.world-bottom')!);
 workbench.querySelector('h2')!.textContent='Build your world';
-workbench.querySelector('.world-shelf-title p')!.textContent='Choose a tool, then tap the ground. Tap an object to remove it.';
+workbench.querySelector('.world-shelf-title p')!.textContent='Pick something, then tap the ground. Tap anything in the room to move, edit or remove it.';
 $('remove-object').hidden=true;
-const actionBar=document.createElement('div');actionBar.className='object-actions';actionBar.innerHTML='<span id="selected-object">Tap an object or its label to select it.</span><button id="delete-selected" hidden>Remove</button><button id="deselect-object" hidden>Done</button><button id="undo-removal" hidden>Undo removal</button>';workbench.querySelector('.object-shelf')!.after(actionBar);
+const actionBar=document.createElement('div');actionBar.className='object-actions';actionBar.innerHTML='<span id="selected-object">Tap any object in the room, even the starter dishes, to move, edit or remove it.</span>';workbench.querySelector('.object-shelf')!.after(actionBar);
+// Editing lives inside the room so it works in fullscreen and on phones (a bottom sheet there).
+const card=document.createElement('div');card.className='object-card';card.id='object-card';card.hidden=true;card.setAttribute('role','dialog');card.setAttribute('aria-label','Selected object');
+card.innerHTML=`<div class="oc-head"><strong id="oc-title"></strong><span id="oc-sub"></span></div>
+  <div class="oc-row" id="oc-food"><span>Bites</span><button id="oc-minus" aria-label="One bite less">−</button><output id="oc-bites">6</output><button id="oc-plus" aria-label="One bite more">+</button></div>
+  <div class="oc-row" id="oc-scent"><span>Smells of</span><div class="oc-seg"><button data-scent="a">A</button><button data-scent="b">B</button></div></div>
+  <p class="oc-hint" id="oc-hint">Drag it to move.</p>
+  <div class="oc-actions"><button id="delete-selected">Remove</button><button id="deselect-object">Done</button></div>`;
+$('world').append(card);
+const undoChip=document.createElement('div');undoChip.className='undo-chip';undoChip.hidden=true;undoChip.setAttribute('role','status');undoChip.innerHTML='<span id="undo-text"></span><button id="undo-removal">Undo</button><button id="undo-close" aria-label="Dismiss">×</button>';$('world').append(undoChip);
+const coarse=matchMedia('(pointer: coarse)').matches;
+$('oc-hint').textContent=coarse?'Drag it to move · tap empty ground when done':'Drag it to move · arrows nudge · Delete removes · Esc when done';
 const editHint=document.createElement('div');editHint.className='edit-hint';editHint.hidden=true;editHint.innerHTML='<span id="edit-hint-text"></span><button id="finish-edit">Done placing</button>';$('world').append(editHint);
 let selectedUid:string|null=null,activeTool:WorldItemKind|null=null,removedItem:WorldItem|null=null;
 let inventoryKey='';
 function updateInventory(s:Snapshot){
   const key=JSON.stringify(s.items);if(key===inventoryKey)return;inventoryKey=key;
   $('item-count').textContent=`${s.items.length} / 16 objects`;
-  $('item-inventory').innerHTML=s.items.length?s.items.map(item=>`<div><span>${itemNames[item.kind]} · (${item.x.toFixed(1)}, ${item.z.toFixed(1)})${item.kind.startsWith('food')?` · ${item.foodPortions} bites`:''}</span><button data-remove="${item.uid}" aria-label="Remove ${itemNames[item.kind]} at ${item.x.toFixed(1)}, ${item.z.toFixed(1)}">Remove</button></div>`).join(''):'<p>No added objects yet. The two original dishes stay in place.</p>';
+  $('item-inventory').innerHTML=s.items.length?s.items.map(item=>`<div><span>${describe(item)} · (${item.x.toFixed(1)}, ${item.z.toFixed(1)})</span><button data-edit="${item.uid}">Edit</button><button data-remove="${item.uid}" aria-label="Remove ${itemNames[item.kind]} at ${item.x.toFixed(1)}, ${item.z.toFixed(1)}">Remove</button></div>`).join(''):'<p>The room is empty. No food, so nobody eats. "Starter dishes back" puts A and B back.</p>';
   $('item-inventory').querySelectorAll<HTMLButtonElement>('[data-remove]').forEach(button=>button.onclick=()=>removeObject(button.dataset.remove!));
-  if(selectedUid){const item=s.items.find(it=>it.uid===selectedUid);if(!item)selectObject(null);else $('selected-object').textContent=`${itemNames[item.kind]} selected${item.kind.startsWith('food')?` · ${item.foodPortions} bites left`:''}`;}
+  $('item-inventory').querySelectorAll<HTMLButtonElement>('[data-edit]').forEach(button=>button.onclick=()=>{selectObject(button.dataset.edit!);panel.scrollIntoView({block:'start'});});
+  if(selectedUid){const item=s.items.find(it=>it.uid===selectedUid);if(!item)selectObject(null);else fillCard(item);}
 }
-function endPlacement(){$('placement-message').textContent='Food follows the reward association. Rocks block movement, not scent.';activeTool=null;world?.placeSource(null);editHint.hidden=true;panel.classList.remove('editing');$('cancel-placement').hidden=true;document.querySelectorAll('[data-drop]').forEach(e=>{e.classList.remove('selected');e.setAttribute('aria-pressed','false');});$('world-hint').textContent='Drag to orbit · tap an object to select';}
+function endPlacement(){$('placement-message').textContent='Every food gives off its own smell. Tap anything, even the starter dishes, to move, edit or remove it.';activeTool=null;world?.placeSource(null);editHint.hidden=true;panel.classList.remove('editing');$('cancel-placement').hidden=true;document.querySelectorAll('[data-drop]').forEach(e=>{e.classList.remove('selected');e.setAttribute('aria-pressed','false');});$('world-hint').textContent='Drag to orbit · tap an object to select';}
+function describe(item:WorldItem){
+  const letter=item.kind.endsWith('a')?'A':'B';
+  return item.kind==='rock'?'Rock':item.kind.startsWith('food')?`Food ${letter} (smells of ${letter}) · ${item.foodPortions} bite${item.foodPortions===1?'':'s'}`:`Smell ${letter} (no food)`;
+}
+function fillCard(item:WorldItem){
+  const food=item.kind.startsWith('food'),letter=item.kind.endsWith('a')?'a':'b';
+  $('oc-title').textContent=item.kind==='rock'?'Rock':`${food?'Food':'Smell'} ${letter.toUpperCase()}`;
+  $('oc-sub').textContent=item.kind==='rock'?'Walkers go around it, flyers go over':food?`Smells of ${letter.toUpperCase()} · tastes ${lab.snapshot().rewardOdor===letter.toUpperCase()?'good':'bitter'} right now`:'Just the smell, no food';
+  $('oc-food').hidden=!food;$('oc-bites').textContent=String(item.foodPortions);
+  $<HTMLButtonElement>('oc-minus').disabled=item.foodPortions<=0;$<HTMLButtonElement>('oc-plus').disabled=item.foodPortions>=6;
+  $('oc-scent').hidden=item.kind==='rock';
+  card.querySelectorAll<HTMLButtonElement>('[data-scent]').forEach(b=>{const on=b.dataset.scent===letter;b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on));});
+  $('selected-object').textContent=`${describe(item)} selected.`;
+}
 function selectObject(uid:string|null){
   endPlacement();selectedUid=uid;world?.selectItem(uid);const item=lab.snapshot().items.find(it=>it.uid===uid);
-  $('delete-selected').hidden=!item;$('deselect-object').hidden=!item;
-  $('selected-object').textContent=item?`${itemNames[item.kind]} selected${item.kind.startsWith('food')?` · ${item.foodPortions} bites left`:''}`:'Tap an object or its label to select it.';
+  card.hidden=!item;panel.classList.toggle('object-selected',!!item);
+  if(item){fillCard(item);undoChip.hidden=true;}
+  else $('selected-object').textContent='Tap any object in the room, even the starter dishes, to move, edit or remove it.';
 }
 function removeObject(uid:string){
   const item=lab.snapshot().items.find(it=>it.uid===uid);if(!item)return;
-  removedItem={...item};lab.removeItem(uid);selectObject(null);$('undo-removal').hidden=false;update(lab.snapshot());
-  $('placement-message').textContent=`${itemNames[item.kind]} removed. Undo is available.`;notify(`${itemNames[item.kind]} removed.`);
+  removedItem={...item};lab.removeItem(uid);selectObject(null);update(lab.snapshot());
+  $('undo-text').textContent=`${itemNames[item.kind]} removed.`;undoChip.hidden=false;
+  clearTimeout(undoTimer);undoTimer=window.setTimeout(()=>{undoChip.hidden=true;},8000);
+  $('placement-message').textContent=`${itemNames[item.kind]} removed. Undo is right there in the room.`;
 }
+let undoTimer=0;
+function editSelected(change:{kind?:WorldItemKind;foodPortions?:number}){if(!selectedUid)return;if(lab.editItem(selectedUid,change)){invalidateProbe();update(lab.snapshot());}}
+$('oc-minus').onclick=()=>{const it=lab.snapshot().items.find(i=>i.uid===selectedUid);if(it)editSelected({foodPortions:it.foodPortions-1});};
+$('oc-plus').onclick=()=>{const it=lab.snapshot().items.find(i=>i.uid===selectedUid);if(it)editSelected({foodPortions:it.foodPortions+1});};
+card.querySelectorAll<HTMLButtonElement>('[data-scent]').forEach(b=>b.onclick=()=>{const it=lab.snapshot().items.find(i=>i.uid===selectedUid);if(!it||it.kind==='rock')return;editSelected({kind:`${it.kind.startsWith('food')?'food':'scent'}-${b.dataset.scent}` as WorldItemKind});});
+$('undo-close').onclick=()=>{undoChip.hidden=true;};
+/** Client-side preview of the engine's spacing rules, so the drag ghost can go red before release. */
+function canMove(uid:string,x:number,z:number){
+  const s=lab.snapshot(),me=s.items.find(i=>i.uid===uid);if(!me)return false;
+  if(s.items.some(i=>i.uid!==uid&&Math.hypot(i.x-x,i.z-z)<1.5))return false;
+  if(me.kind==='rock'&&s.flies.some(f=>f.y<1&&Math.hypot(f.x-x,f.z-z)<1))return false;
+  return true;
+}
+function moveObject(uid:string,x:number,z:number){
+  if(lab.moveItem(uid,x,z)){invalidateProbe();update(lab.snapshot());}
+  else notify("Can't drop it there. Keep things 1.5 apart.");
+}
+if(world){world.canMove=canMove;world.onMove=moveObject;}
+$('starter-dishes').onclick=()=>{
+  const s=lab.snapshot();let added=0;
+  for(const [kind,x] of [['food-a',-7],['food-b',7]] as const){if(!s.items.some(i=>i.kind===kind)&&lab.addItem(kind,x,-1))added++;}
+  update(lab.snapshot());notify(added?'Starter dishes are back, full of food.':'Both starter dishes are already here (or their spots are taken).');
+};
 function dropObject(kind:WorldItemKind,x:number,z:number){
   const uid=lab.addItem(kind,x,z);const message=uid?`${itemNames[kind]} placed. ${kind==='rock'?'Walkers go around it, flyers go over.':kind.startsWith('scent')?'Smell, but no food.':'Its taste follows the reward setting.'}`:"Can't put it there. Keep things 1.5 apart, and rocks need room from flies and dishes. Max 16.";
   $('placement-message').textContent=message;notify(message);update(lab.snapshot());
@@ -213,13 +276,21 @@ document.querySelectorAll<HTMLButtonElement>('[data-drop]').forEach(button=>{
 if(world){world.onDrop=dropObject;world.onRemove=removeObject;world.onSelect=selectObject;}
 $('delete-selected').onclick=()=>{if(selectedUid)removeObject(selectedUid);};
 $('deselect-object').onclick=()=>selectObject(null);
-$('undo-removal').onclick=()=>{if(!removedItem)return;const uid=lab.restoreItem(removedItem);if(uid){removedItem=null;$('undo-removal').hidden=true;update(lab.snapshot());selectObject(uid);$('placement-message').textContent='Object restored. Remaining food and learned memory are unchanged.';notify('Restored with its remaining food and memory unchanged.');}else notify('Cannot restore here right now. Clear space around the original spot and try again.');};
+$('undo-removal').onclick=()=>{if(!removedItem)return;const uid=lab.restoreItem(removedItem);if(uid){removedItem=null;undoChip.hidden=true;update(lab.snapshot());selectObject(uid);$('placement-message').textContent='Back where it was, with the food it had.';}else notify("Can't put it back: something's in its old spot. Move that and try again.");};
 $('finish-edit').onclick=endPlacement;
 $('cancel-placement').onclick=endPlacement;
-$('remove-object').onclick=()=>{if(!world)return;endPlacement();world.placeItem('remove');$('cancel-placement').hidden=false;$('placement-message').textContent='Click an added object to remove it. Original dishes can be moved with the controls below.';};
-$('clear-objects').onclick=()=>{lab.clearItems();removedItem=null;$('undo-removal').hidden=true;selectObject(null);update(lab.snapshot());notify('Added objects cleared. Original dishes and memory remain.');};
+$('remove-object').onclick=()=>{if(!world)return;endPlacement();world.placeItem('remove');$('cancel-placement').hidden=false;$('placement-message').textContent='Tap any object to remove it, starter dishes included.';};
+$('clear-objects').onclick=()=>{lab.clearItems();removedItem=null;undoChip.hidden=true;selectObject(null);update(lab.snapshot());notify('Room cleared, dishes too. "Starter dishes back" returns A and B. Memories are untouched.');};
 $('coordinate-place').onsubmit=e=>{e.preventDefault();dropObject($<HTMLSelectElement>('object-kind').value as WorldItemKind,Number($<HTMLInputElement>('object-x').value),Number($<HTMLInputElement>('object-z').value));};
-window.addEventListener('keydown',e=>{if(e.key==='Escape')endPlacement();});
+window.addEventListener('keydown',e=>{
+  const typing=e.target instanceof HTMLElement&&(e.target.closest('input,select,textarea')!==null);
+  if(e.key==='Escape'){if(selectedUid)selectObject(null);else endPlacement();return;}
+  if(!selectedUid||typing||learningPage)return;
+  if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();removeObject(selectedUid);return;}
+  const step=e.shiftKey?2:.5,d:Record<string,[number,number]>={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]};
+  const it=lab.snapshot().items.find(i=>i.uid===selectedUid);
+  if(d[e.key]&&it){e.preventDefault();moveObject(it.uid,it.x+d[e.key][0],it.z+d[e.key][1]);}
+});
 let rosterKey='';
 function updateRoster(s:Snapshot){
   const key=s.flies.map(f=>`${f.id}:${f.meals}:${f.airborne?1:0}:${f.behavior}`).join('|')+s.selectedFly;
