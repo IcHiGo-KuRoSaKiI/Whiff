@@ -53,3 +53,13 @@ test('flies never start on or inside terrain', () => {
   const lab = createLab(4, { flies: 12, terrain: [big], policy: WALK });
   for (const f of lab.snapshot().flies) assert.equal(groundAt([big], f.x, f.z), 0, `${f.name} spawned on the mesa`);
 });
+
+test('a crowd shoving walkers against a mesa never lifts anyone onto it', () => {
+  // Twelve walkers all heading +z into a wide mesa right in front of their homes.
+  const wall: TerrainBlock = { kind: 'mesa', x: 0, z: 14, w: 32, d: 3, h: 1 };
+  const lab = createLab(9, { flies: 12, terrain: [wall], policy: WALK });
+  for (let i = 0; i < 900; i++) {
+    const s = lab.step(1 / 30);
+    for (const f of s.flies) assert.ok(!f.airborne && f.y === 0, `${f.name} got onto the mesa at tick ${i} without flying`);
+  }
+});

@@ -607,6 +607,12 @@ class Lab implements LabEngine {
       this.applyRockCollisions(fly);
     }
     this.applyFlyCollisions();
+    // Shoves from other flies must not lift anyone onto terrain either.
+    if (this.terrain.length) for (const fly of this.flies) {
+      const b = fly.body;
+      if (blockTerrain(this.terrain, b, b.x, b.z, FLY_RADIUS)) fly.touch = 1;
+      if (!b.airborne && fly.stopRemaining <= 0) b.y = this.ground(b.x, b.z);
+    }
   }
 
   step(dt: number): Snapshot {

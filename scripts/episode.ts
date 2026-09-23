@@ -72,7 +72,7 @@ export function runEpisode(params: ArrayLike<number>, seed: number, seconds = ST
   let airborne = 0, samples = 0;
   for (let t = 0; t < seconds; t += dt) {
     lab.advance(dt);
-    if (Math.round(t / dt) % 15 === 0) {
+    if (Math.round(t / dt) % 2 === 0) {
       for (const f of lab.snapshot().flies) { if (f.airborne) airborne++; samples++; }
     }
   }

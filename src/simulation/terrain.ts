@@ -29,10 +29,17 @@ export function blockTerrain(blocks: readonly TerrainBlock[], b: Body, prevX: nu
   let bumped = false;
   for (const t of blocks) {
     if (b.y + STEP_UP >= t.h || !inside(t, b.x, b.z, radius)) continue;
-    if (inside(t, prevX, prevZ, radius)) continue; // already overlapping (e.g. spawned there): let it walk out
-    // Stop at the face, still facing it (a body pressing a wall doesn't spin around).
-    // Touch tells the brain; turning away or going up is the brain's call.
-    b.x = prevX; b.z = prevZ;
+    if (!inside(t, prevX, prevZ, radius)) {
+      // Walked or flew into the face: stop there, still facing it (a body pressing a wall
+      // doesn't spin around). Touch tells the brain; turning away or going up is its call.
+      b.x = prevX; b.z = prevZ;
+    } else {
+      // Already inside the footprint while too low (e.g. shoved there by another fly):
+      // push out through the nearest face. Nobody gets onto a mesa without flying.
+      const hx = t.w / 2 + radius, hz = t.d / 2 + radius, dx = b.x - t.x, dz = b.z - t.z;
+      if (hx - Math.abs(dx) < hz - Math.abs(dz)) b.x = t.x + Math.sign(dx || 1) * (hx + 1e-3);
+      else b.z = t.z + Math.sign(dz || 1) * (hz + 1e-3);
+    }
     bumped = true;
   }
   return bumped;
