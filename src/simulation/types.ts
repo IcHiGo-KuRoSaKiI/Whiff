@@ -1,4 +1,4 @@
-/** World state belongs to the environment. The policy sees SensorInput only. */
+/** World state belongs to the environment. A fly's brain sees its own senses only. */
 export type Odor = 'A' | 'B';
 export interface Source { id: Odor; x: number; z: number; foodPortions: number; }
 
@@ -8,8 +8,7 @@ export interface Source { id: Odor; x: number; z: number; foodPortions: number; 
  * portions, contact reward/taste/depletion via the existing rule).
  * 'scent-a'/'scent-b' contribute odour to the sensed field but never take
  * part in contact/reward/depletion. 'rock' contributes no odour at all and
- * is a pure physical obstacle handled by environment collision response,
- * never exposed to sensing or the steering policy.
+ * is a pure physical obstacle handled by environment collision response.
  */
 export type WorldItemKind = 'food-a' | 'food-b' | 'scent-a' | 'scent-b' | 'rock';
 export interface WorldItem {
@@ -19,33 +18,73 @@ export interface WorldItem {
   z: number;
   foodPortions: number;
 }
-export interface SensorInput { left: [number, number]; right: [number, number]; }
+/** Antenna readings: [scent A, scent B] per side, plus the fly pheromone cVA per side. */
+export interface SensorInput { left: [number, number]; right: [number, number]; crowd?: [number, number]; }
 export interface BrainState {
-  sensory: number[]; hidden: number[]; outputs: [number, number];
-  weights: [number, number]; prediction: number; reward: number; error: number;
+  /** [leftA, leftB, rightA, rightB] */
+  sensory: number[];
+  /** Learned value of pure A and pure B, read from the mushroom body at a reference concentration. */
+  weights: [number, number];
+  /** What the fly feels right now: learned value at its [left, right] antenna. */
+  outputs: [number, number];
+  prediction: number; reward: number; error: number;
+  /** Learned value of the fly pheromone cVA. */
+  crowdValue: number;
+  /** Fraction of the 2,597 Kenyon cells active right now. */
+  kcActive: number;
+  /** Summed output-neuron drive split by the valence their dopamine teachers give them. */
+  mbon: { approach: number; avoid: number };
+  /** Last movement-network output: [turn, thrust, climb, fly intent]. */
+  motor: [number, number, number, number];
 }
 export interface LearningPoint { trial: number; a: number; b: number; reward: number; }
+export type Behavior = 'exploring' | 'feeding' | 'tasting';
+export interface FlyView {
+  id: string; name: string; color: string;
+  x: number; y: number; z: number; heading: number; speed: number; airborne: boolean;
+  behavior: Behavior; feedingProgress: number; meals: number; hunger: number;
+  valueA: number; valueB: number; crowdValue: number;
+}
+export interface ScentMark { x: number; z: number; strength: number; }
+/** Recorded, never scripted: who ate where someone had just eaten, who bumped a feeding fly. */
+export interface Relation { from: string; to: string; followed: number; crowded: number; }
 export interface Snapshot {
-  time: number; fly: { x: number; z: number; heading: number; speed: number; };
+  time: number;
+  /** The selected fly's body. */
+  fly: { x: number; y: number; z: number; heading: number; speed: number; airborne: boolean; };
   sources: Source[]; sensors: SensorInput; brain: BrainState;
   trial: number; rewardOdor: Odor; learning: boolean; history: LearningPoint[];
   lastEvent: string; encounters: number;
-  behavior: 'exploring' | 'feeding' | 'tasting';
+  behavior: Behavior;
   feedingProgress: number;
   meals: number;
+  totalMeals: number;
   items: WorldItem[];
+  flies: FlyView[];
+  selectedFly: string;
+  marks: ScentMark[];
+  relations: Relation[];
 }
 export interface Evaluation {
   trials: number; trainedSuccess: number; baselineSuccess: number;
   seeds: number; description: string;
+}
+export interface LabOptions {
+  /** Number of flies to start with (default 1, max 12). */
+  flies?: number;
+  /** Dishes slowly regrow one portion every 20 s (default off). */
+  regrow?: boolean;
 }
 export interface LabEngine {
   step(dt: number): Snapshot;
   snapshot(): Snapshot;
   setLearning(enabled: boolean): void;
   setRewardOdor(odor: Odor): void;
+  /** Controlled scent exposures for the selected fly. */
   condition(trials?: number): Snapshot;
+  /** Clears the selected fly's memory only. */
   resetMemory(): void;
+  /** Sends every fly back to its home spot. */
   resetPosition(): void;
   swapSources(): void;
   moveSource(id: Odor, x: number, z: number): void;
@@ -56,13 +95,14 @@ export interface LabEngine {
   clearItems(): void;
   /**
    * Restores a single previously-removed item, undoing one removeItem call.
-   * Preserves the given uid, kind, coords and foodPortions exactly (no
-   * refill, no coordinate re-clamping beyond validation, no weight/trial/
-   * meal changes). Shares addItem's placement constraints (cap, bounds,
-   * overlap, rock/fly/dish separation) plus uid validation (must match the
-   * "item-N" positive-integer format and not collide with an existing
-   * item). Returns the restored uid, or null if the restore was refused
-   * (in which case no physical or learned state changes).
+   * Preserves the given uid, kind, coords and foodPortions exactly. Shares
+   * addItem's placement constraints plus uid validation. Returns the
+   * restored uid, or null if refused (no state changes).
    */
   restoreItem(item: WorldItem): string | null;
+  /** Adds a fly with a fresh, naive brain. Returns its id, or null at the 12-fly cap. */
+  addFly(): string | null;
+  /** Removes a fly (never the last one). Frees any dish it was eating from. */
+  removeFly(id: string): boolean;
+  selectFly(id: string): void;
 }

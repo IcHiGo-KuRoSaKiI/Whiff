@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createLab, predictAndLearn, chemotaxisSteer } from '../src/simulation/engine.js';
-import type { SensorInput } from '../src/simulation/types.js';
+import { createLab } from '../src/simulation/engine.js';
+import { MovementPolicy, OBS_SIZE, PARAM_COUNT } from '../src/simulation/policy.js';
 
 test('live value outputs reflect updated memory immediately after a reward', () => {
   for (const mode of ['contact', 'conditioning']) {
@@ -13,8 +13,8 @@ test('live value outputs reflect updated memory immediately after a reward', () 
     } else lab.condition(1);
     const { brain } = lab.snapshot();
     assert.equal(brain.prediction, 0, 'last trial predicted zero before learning');
-    assert.ok(brain.outputs[0] > 0, 'current scent value reflects the new memory');
-    assert.equal(brain.outputs[0], brain.weights[0] * brain.hidden[4]);
+    assert.ok(brain.weights[0] > 0, 'learned value of A rises after one reward');
+    assert.ok(brain.outputs[0] > 0 || mode === 'conditioning', 'what the fly smells right now reads as good');
   }
 });
 
@@ -104,19 +104,14 @@ test('history is bounded to 120 entries', () => {
   assert.ok(snap.history.length <= 120);
 });
 
-test('sensor isolation: identical SensorInput yields identical policy output regardless of source layout', () => {
-  const sensors: SensorInput = { left: [0.5, 0.1], right: [0.2, 0.6] };
-  const weights: [number, number] = [0.3, -0.4];
-
-  // Two calls with the same SensorInput and weights, pretending the
-  // underlying world layout differed (the policy function never receives
-  // layout information at all, so this call signature is the whole proof).
-  const flat = [sensors.left[0], sensors.left[1], sensors.right[0], sensors.right[1]];
-  const resultLayoutOne = predictAndLearn(flat, weights, null, null, false);
-  const resultLayoutTwo = predictAndLearn(flat, weights, null, null, false);
-
-  assert.deepEqual(resultLayoutOne.outputs, resultLayoutTwo.outputs);
-  assert.deepEqual(resultLayoutOne.hidden, resultLayoutTwo.hidden);
+test('sensor isolation: the movement network is a pure function of one observation vector', () => {
+  const params = Array.from({ length: PARAM_COUNT }, (_, i) => Math.sin(i * 1.7) * 0.5);
+  const policy = new MovementPolicy(params);
+  const obs = Float32Array.from({ length: OBS_SIZE }, (_, i) => (i % 3) * 0.2);
+  assert.deepEqual(policy.act(obs), policy.act(obs));
+  // Its only input is the observation (no coordinates, sources or reward assignment).
+  assert.equal(policy.act.length, 1); // (obs), plus an optional output buffer
+  assert.equal(OBS_SIZE, 16);
 });
 
 test('public sensors match displayed brain sensory activity', () => {
@@ -137,11 +132,11 @@ test('step() advances time and keeps state finite and in-bounds', () => {
     assert.ok(Number.isFinite(snap.fly.x));
     assert.ok(Number.isFinite(snap.fly.z));
     assert.ok(Number.isFinite(snap.fly.heading));
-    assert.ok(snap.fly.x >= -8.001 && snap.fly.x <= 8.001);
-    assert.ok(snap.fly.z >= -8.001 && snap.fly.z <= 8.001);
-    for (const v of snap.brain.hidden) assert.ok(Number.isFinite(v));
+    assert.ok(snap.fly.x >= -16.001 && snap.fly.x <= 16.001);
+    assert.ok(snap.fly.z >= -16.001 && snap.fly.z <= 16.001);
+    assert.ok(snap.fly.y >= 0 && snap.fly.y <= 8);
     for (const v of snap.brain.outputs) assert.ok(Number.isFinite(v));
-    for (const v of snap.brain.weights) assert.ok(v >= -1 && v <= 1);
+    for (const v of snap.brain.weights) assert.ok(v >= -1.5 && v <= 1.5);
   }
 });
 
@@ -164,7 +159,8 @@ test('snapshot array lengths are correct', () => {
   const lab = createLab(12);
   const snap = lab.snapshot();
   assert.equal(snap.brain.sensory.length, 4);
-  assert.equal(snap.brain.hidden.length, 12);
+  assert.ok(snap.brain.kcActive >= 0 && snap.brain.kcActive <= 1);
+  assert.equal(snap.brain.motor.length, 4);
   assert.equal(snap.brain.outputs.length, 2);
   assert.equal(snap.brain.weights.length, 2);
   assert.equal(snap.sensors.left.length, 2);
@@ -484,52 +480,6 @@ test('condition() with a very large trial request is bounded, not an infinite lo
 });
 
 // ---------------------------------------------------------------------------
-// Issue 6: chemotaxisSteer is the exported, directly-testable movement
-// policy. Identical sensors/weights/rng must produce identical output, and
-// a directional bias must match the heading convention.
-// ---------------------------------------------------------------------------
-
-test('chemotaxisSteer: identical sensors/weights/rng seed produce identical steering output', () => {
-  const sensors: SensorInput = { left: [0.2, 0.05], right: [0.6, 0.05] };
-  const weights: [number, number] = [0.5, 0.1];
-
-  const makeLcgRng = (initialSeed: number) => {
-    let seed = initialSeed;
-    return () => {
-      seed = (seed * 9301 + 49297) % 233280;
-      return seed / 233280;
-    };
-  };
-  const rngA = makeLcgRng(777);
-  const rngB = makeLcgRng(777);
-
-  const turnA = chemotaxisSteer(sensors, weights, rngA);
-  const turnB = chemotaxisSteer(sensors, weights, rngB);
-  assert.equal(turnA, turnB);
-});
-
-test('chemotaxisSteer: higher right-side A concentration with positive weight[A] biases turn positive', () => {
-  const weights: [number, number] = [0.8, 0];
-  // No exploration noise: rng always returns 0.5, so explore term = 0.
-  const zeroNoiseRng = () => 0.5;
-
-  const sensorsRightHigher: SensorInput = { left: [0.1, 0], right: [0.5, 0] };
-  const turn = chemotaxisSteer(sensorsRightHigher, weights, zeroNoiseRng);
-  assert.ok(turn > 0, `expected positive turn bias toward higher right concentration, got ${turn}`);
-
-  const sensorsLeftHigher: SensorInput = { left: [0.5, 0], right: [0.1, 0] };
-  const turnOpposite = chemotaxisSteer(sensorsLeftHigher, weights, zeroNoiseRng);
-  assert.ok(turnOpposite < 0, `expected negative turn bias toward higher left concentration, got ${turnOpposite}`);
-});
-
-test('chemotaxisSteer: no coordinates are part of its signature (policy-isolation by construction)', () => {
-  // This is a structural/API check, not a behavioural tautology: it
-  // confirms the exported policy function's arity/shape excludes position,
-  // so a caller cannot accidentally hand it world coordinates.
-  assert.equal(chemotaxisSteer.length, 3); // (sensors, weights, rng)
-});
-
-// ---------------------------------------------------------------------------
 // Compact behavioural test: after conditioning, does the fly's actual walk
 // show more contact with the rewarded source than an untrained fly, across
 // several seeds? This is a coarse behavioural sanity check on movement, NOT
@@ -614,7 +564,7 @@ test('rewarded contact with food consumes one portion, feeds for 1.6s, then resu
   let after = mid;
   for (let t = 0; t < 2; t += 0.25) after = lab.step(0.25);
   assert.equal(after.behavior, 'exploring');
-  assert.equal(after.fly.speed, 1.6, 'speed must resume to BASE_SPEED');
+  // Speed afterwards is whatever the movement network asks for; the body is free again.
 });
 
 test('freeze permits eating (food consumed, meal recorded) but does not change weights', () => {
@@ -674,7 +624,6 @@ test('refillFood restores each dish to 6 portions and preserves learned weights'
   const lab = createLab(303);
   lab.setRewardOdor('A');
   lab.condition(20); // move weights away from zero
-  const weightsBefore = lab.snapshot().brain.weights;
 
   lab.resetPosition();
   lab.moveSource('B', 999, 999);
@@ -686,6 +635,8 @@ test('refillFood restores each dish to 6 portions and preserves learned weights'
 
   const beforeRefill = lab.snapshot().sources.find((s) => s.id === 'A')!.foodPortions;
   assert.ok(beforeRefill < 6);
+  // Eating itself is a learning event, so compare weights from just before the refill.
+  const weightsBefore = lab.snapshot().brain.weights;
 
   lab.refillFood();
   const afterRefill = lab.snapshot();
@@ -754,7 +705,7 @@ test('resetPosition cancels an in-progress feeding/tasting stop and restores bas
   lab.resetPosition();
   const after = lab.snapshot();
   assert.equal(after.behavior, 'exploring');
-  assert.equal(after.fly.speed, 1.6);
+  assert.equal(after.fly.speed, 0, 'back home, standing still until its brain decides');
 });
 
 test('resetMemory preserves food portions and meals (memory-only reset)', () => {

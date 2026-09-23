@@ -180,15 +180,15 @@ test('addItem refuses invalid kind and nonfinite coordinates', () => {
   assert.equal(lab.snapshot().items.length, 0);
 });
 
-test('addItem clamps coordinates to [-7,7] and refuses overlapping items/rocks', () => {
+test('addItem clamps coordinates to [-15,15] and refuses overlapping items/rocks', () => {
   const lab = createLab(10);
   const uid = lab.addItem('scent-a', 50, -50);
   assert.ok(uid);
   const item = lab.snapshot().items[0];
-  assert.equal(item.x, 7);
-  assert.equal(item.z, -7);
+  assert.equal(item.x, 15);
+  assert.equal(item.z, -15);
 
-  const overlap = lab.addItem('rock', 7.2, -6.9); // within 1.5 of the existing item after clamp
+  const overlap = lab.addItem('rock', 15.2, -14.9); // within 1.5 of the existing item after clamp
   assert.equal(overlap, null, 'overlapping placement must be refused');
   assert.equal(lab.snapshot().items.length, 1);
 });
@@ -362,7 +362,7 @@ test('restoreItem rejects invalid items without mutating state', () => {
   assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'lava', x: 0, z: 0, foodPortions: 0 }), null);
   assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'rock', x: NaN, z: 0, foodPortions: 0 }), null);
   assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'rock', x: 0, z: Infinity, foodPortions: 0 }), null);
-  assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'rock', x: 8, z: 0, foodPortions: 0 }), null, 'out of [-7,7] bounds');
+  assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'rock', x: 16, z: 0, foodPortions: 0 }), null, 'out of [-15,15] bounds');
   assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'rock', x: 0, z: 0, foodPortions: 1 }), null, 'nonzero portions for non-food');
   assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'food-a', x: 0, z: 0, foodPortions: 1.5 }), null, 'noninteger food portions');
   assert.equal(lab.restoreItem({ uid: 'item-5', kind: 'food-a', x: 0, z: 0, foodPortions: -1 }), null, 'negative food portions');

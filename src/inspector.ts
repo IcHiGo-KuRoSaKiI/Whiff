@@ -17,7 +17,7 @@ export class BrainInspector {
     const dpr=Math.min(devicePixelRatio,2),w=320,h=230;
     if(this.canvas.width!==w*dpr){this.canvas.width=w*dpr;this.canvas.height=h*dpr;}
     const c=this.ctx;c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,h);
-    const sensory=s.brain.sensory,hidden=s.brain.hidden;
+    const sensory=s.brain.sensory,hidden=new Array(12).fill(s.brain.kcActive); // replaced by the real-circuit view
     this.nodes=[];
     const senseNames=['Left antenna · A','Left antenna · B','Right antenna · A','Right antenna · B'];
     const featureNames=['Left A','Left B','Right A','Right B','Total A → learned value','Total B → learned value','A difference (diagnostic)','B difference (diagnostic)','A coincidence (diagnostic)','B coincidence (diagnostic)','Total scent (diagnostic)','A / B contrast (diagnostic)'];
