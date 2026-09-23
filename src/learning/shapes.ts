@@ -18,7 +18,7 @@ export const SIDE = 4;
 export const SIZE = SIDE * SIDE;
 export const PATTERN_COUNT = 1 << SIZE;
 
-export type ShapeId = 'l' | 'j' | 't' | 'square' | 'line' | 'diag' | 'frame';
+export type ShapeId = 'l' | 'j' | 'hookj' | 't' | 'square' | 'line' | 'diag' | 'frame';
 
 export interface Shape {
   id: ShapeId;
@@ -33,7 +33,8 @@ export const grid = (rows: string) => Array.from(rows.replace(/\//g, ''), (c) =>
 // one light of two different shapes.
 export const SHAPES: Shape[] = [
   { id: 'l', name: 'L', pixels: grid('1000/1000/1100/0000') },
-  { id: 'j', name: 'Reverse L', pixels: grid('0100/0100/1100/0000') },
+  { id: 'j', name: 'Backwards L', pixels: grid('0100/0100/1100/0000') },
+  { id: 'hookj', name: 'J', pixels: grid('0010/0010/1010/1110') },
   { id: 't', name: 'T', pixels: grid('1110/0100/0100/0000') },
   { id: 'square', name: 'Square', pixels: grid('0000/0110/0110/0000') },
   { id: 'line', name: 'Line', pixels: grid('0001/0001/0001/0001') },

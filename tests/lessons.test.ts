@@ -6,6 +6,7 @@ import {
   linearDecisions, allPatterns, toMask, L_SPOTS, J_SPOTS, T_SPOTS, PROOF, isAnyL, slideSet, anyLTruthAll, scoreDecisions,
 } from '../src/learning/shapes.js';
 import { trainStack, stackDecisions, stackVotes } from '../src/learning/stack.js';
+import { createNotchBoard, PAIRS, pairById, pairSet, autoTunePlan, nameOf, slideFilter, FILTER_FIRES_AT, knobsTurned } from '../src/learning/notch.js';
 import { createPrototypes, compete, learnCompetitive, unlabelledStream, revealedStream, carving, HIDDEN_SHAPES } from '../src/learning/competitive.js';
 import { fitProjection, project } from '../src/learning/projection.js';
 import { createPolicy, confidence, sampleGuess, rollGuess, learnFromReward, learnFromBatch, type Policy } from '../src/learning/reinforce.js';
@@ -307,4 +308,80 @@ test('credit assignment: one thumb per guess always learns; one thumb per five g
   for (const { sh, seed } of runs) assert.ok(blameRun(sh, seed, 1) > 0.97, `per-guess ${SHAPES[sh].id}/${seed}`);
   const stuck = runs.filter(({ sh, seed }) => blameRun(sh, seed, 5) < 0.55);
   assert.ok(stuck.length >= 5, `expected most one-thumb-per-five runs stuck, got ${stuck.length}/9`);
+});
+
+// ---- the notch board: integer knobs, auto-tune pairs, the CNN filter ----
+
+test('notch board: a fresh board says NO to every one of the 65,536 patterns (needle −1)', () => {
+  const m = createNotchBoard();
+  const d = linearDecisions(m.weights, m.bias);
+  assert.equal(d.reduce((a, b) => a + b, 0), 0);
+  assert.equal(predict(m, allPatterns()[0]).sum, -1);
+});
+
+test('notch board: teaching turns each lit knob and the bias exactly one notch; right answers turn nothing', () => {
+  const m = createNotchBoard();
+  const p = pairById('j').yes[0];
+  const s = learn(m, p, 1);
+  s.after.weights.forEach((w, i) => assert.equal(w, p[i] ? 1 : 0));
+  assert.equal(s.after.bias, 0);
+  assert.equal(knobsTurned(s.before, s.after), p.filter(Boolean).length + 1);
+  const again = learn(s.after, p, 1);
+  assert.equal(again.error, 0);
+  assert.equal(knobsTurned(again.before, again.after), 0);
+});
+
+test('pairs: shape and mirror at every spot, never the same pattern', () => {
+  const counts = PAIRS.map((p) => [p.id, p.yes.length, p.no.length]);
+  assert.deepEqual(counts, [['j', 2, 2], ['t', 4, 4], ['l', 6, 6]]);
+  for (const p of PAIRS) {
+    const yes = new Set(p.yes.map((x) => x.join('')));
+    assert.ok(p.no.every((x) => !yes.has(x.join(''))));
+    assert.equal(pairSet(p).length, p.yes.length + p.no.length);
+  }
+  assert.equal(nameOf(pairById('j'), pairById('j').yes[1]), 'a J (spot 2)');
+  assert.equal(nameOf(pairById('t'), pairById('t').no[0]), 'an upside-down T (spot 1)');
+  assert.equal(nameOf(pairById('l'), new Array(16).fill(0)), null);
+});
+
+test('auto-tune: every pair learns cleanly, with the measured rounds and knob turns', () => {
+  const measured = PAIRS.map((p) => { const t = autoTunePlan(p); return [p.id, t.converged, t.rounds, t.mistakes, t.turns]; });
+  // Measured once, pinned here so the page copy can't drift from the math.
+  assert.deepEqual(measured, [['j', true, 2, 4, 32], ['t', true, 2, 8, 48], ['l', true, 12, 76, 380]]);
+  for (const p of PAIRS) {
+    const t = autoTunePlan(p);
+    for (const e of pairSet(p)) assert.equal(predict(t.final, e.input).prediction, e.target);
+    assert.ok(t.final.weights.every(Number.isInteger) && Number.isInteger(t.final.bias));
+    assert.ok(t.steps.every((s) => Number.isInteger(s.needle)));
+  }
+});
+
+test('CNN in miniature: one 3×2 L filter slid over the board finds the L at any of its six spots, and nowhere on a backwards L', () => {
+  L_SPOTS.forEach((p, k) => {
+    const scores = slideFilter(p);
+    assert.equal(scores.filter((s) => s >= FILTER_FIRES_AT).length, 1);
+    assert.equal(scores.findIndex((s) => s >= FILTER_FIRES_AT), k);
+  });
+  for (const p of J_SPOTS) assert.ok(slideFilter(p).every((s) => s < FILTER_FIRES_AT));
+  const extra = [...L_SPOTS[0]]; extra[15] = 1;
+  assert.ok(slideFilter(extra).some((s) => s >= FILTER_FIRES_AT), 'a stray light far away does not hide the L');
+});
+
+test('notch boards on "L anywhere": one board never gets clean; six stacked boards do (measured numbers)', () => {
+  const set = slideSet();
+  const one = trainUntilConverged(createNotchBoard(), set, 50);
+  assert.equal(one.converged, false);
+  assert.equal(set.filter((e) => predict(one.model, e.input).prediction === e.target).length, 20);
+  const oneS = scoreDecisions(linearDecisions(one.model.weights, one.model.bias), anyLTruthAll(), set);
+  const stack = trainStack(set, 50, createNotchBoard);
+  assert.deepEqual(stack.boards.map((b) => b.history.length), [3, 4, 5, 2, 2, 4]);
+  const six = scoreDecisions(stackDecisions(stack), anyLTruthAll(), set);
+  assert.equal(six.seenCorrect, set.length);
+  assert.equal(six.found, 6);
+  // Measured: six boards 88.25% balanced, one board 73.15%.
+  assert.ok(six.balanced >= 0.88 && six.balanced < 0.885, `stack ${six.balanced}`);
+  assert.ok(oneS.balanced >= 0.73 && oneS.balanced < 0.735, `one ${oneS.balanced}`);
+  const big = slideSet(5, 40);
+  const bigS = scoreDecisions(stackDecisions(trainStack(big, 50, createNotchBoard)), anyLTruthAll(), big);
+  assert.ok(bigS.balanced >= 0.99, `58-pattern stack ${bigS.balanced}`);
 });

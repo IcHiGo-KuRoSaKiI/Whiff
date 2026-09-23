@@ -1,24 +1,33 @@
 /**
- * Tab 1 — "Tell it the answer", told as seven short chapters on one 4x4
- * knob board: meet it, see a mistake turn a knob, teach it the L, try to
- * fool it, slide the L and watch it fail, see why (four patterns), and fix
- * it by stacking boards.
+ * Tab 1 — "Tell it the answer". One knob board in whole notches:
+ *   1. the machine: draw, turn knobs, teach it by hand, or auto-tune a shape pair
+ *   2. slide the L and watch one board fail
+ *   3. why it can't (four patterns)
+ *   4. fix it by stacking boards
+ *   5. from 16 lights to a photo of a cat (CNNs, in one small demo)
  */
-import { createPerceptron, predict, learn, trainEpoch, trainUntilConverged, type LearningStep, type Perceptron, type Example } from './perceptron';
-import {
-  SHAPES, SIZE, PATTERN_COUNT, shapeById, isShape, detectionSet, scoreLinear, scoreDecisions, linearDecisions, anyLTruthAll, isAnyL,
-  slideSet, L_SPOTS, PROOF, makeRng, withArticle, type ShapeId,
-} from './shapes';
+import { predict, learn, trainEpoch, trainUntilConverged, type Perceptron, type Example } from './perceptron';
+import { SIZE, PATTERN_COUNT, scoreDecisions, linearDecisions, anyLTruthAll, isAnyL, slideSet, L_SPOTS, J_SPOTS, PROOF, makeRng, shapeById, type ShapeId } from './shapes';
 import { trainStack, stackDecisions, stackVotes, type Stack } from './stack';
 import { mountDrawTest, miniGrid, countGrid } from './draw-test';
 import { renderScoreLine, scoreLineKey, type Dot } from './score-line';
-import { refreshSelects } from '../select-control';
+import {
+  createNotchBoard, PAIRS, pairById, pairSet, autoTunePlan, nameOf, article, slideFilter, FILTER_FIRES_AT, L_FILTER,
+  type PairId, type TunePlan,
+} from './notch';
 
-const f = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}`;
+/** Signed whole number: +2, 0, −3. */
+const sg = (v: number) => (v > 0 ? `+${v}` : v < 0 ? `−${Math.abs(v)}` : '0');
 const n = (v: number) => v.toLocaleString('en-US');
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 const MAX_PASSES = 50;
-const KNOB_LIMIT = 3;
+const KNOB_LIMIT = 9;
+const SPEEDS = {
+  slow: { look: 1100, turn: 1400, ok: 900 },
+  normal: { look: 420, turn: 650, ok: 380 },
+  fast: { look: 60, turn: 90, ok: 50 },
+} as const;
+type Speed = keyof typeof SPEEDS;
 
 export interface SupervisedView {
   shapeId(): ShapeId;
@@ -26,13 +35,11 @@ export interface SupervisedView {
 }
 
 const CHAPTERS = [
-  ['ch-1', 'Meet the board'],
-  ['ch-2', 'A mistake turns a knob'],
-  ['ch-3', 'Teach it the L'],
-  ['ch-4', 'Try to fool it'],
-  ['ch-5', 'Slide the L'],
-  ['ch-6', 'Why it can’t'],
-  ['ch-7', 'Stack boards'],
+  ['ch-1', 'The knob board'],
+  ['ch-2', 'Slide the L'],
+  ['ch-3', 'Why it can’t'],
+  ['ch-4', 'Stack boards'],
+  ['ch-5', 'Lights to a cat'],
 ];
 
 const chapterHead = (i: number, title: string, lede: string) =>
@@ -40,6 +47,18 @@ const chapterHead = (i: number, title: string, lede: string) =>
 
 const correctOn = (m: Perceptron, set: Example[]) => set.filter((e) => predict(m, e.input).prediction === e.target).length;
 const dotsFor = (m: Perceptron, set: Example[]): Dot[] => set.map((e) => ({ sum: predict(m, e.input).sum, truth: e.target }));
+const lit = (p: number[]) => p.filter(Boolean).length;
+
+/** Mistakes per round over the first `done` steps of a plan (the last round may be partial). */
+function historyUpTo(plan: TunePlan, done: number): number[] {
+  const h: number[] = [];
+  for (let k = 0; k < done; k++) {
+    const s = plan.steps[k];
+    while (h.length < s.round) h.push(0);
+    if (s.wrong) h[s.round - 1]++;
+  }
+  return h;
+}
 
 function mistakeBars(history: number[], empty: string): string {
   if (!history.length) return `<p class="chart-empty">${empty}</p>`;
@@ -47,114 +66,118 @@ function mistakeBars(history: number[], empty: string): string {
   return history.map((m, i) => `<span style="--h:${(m / peak).toFixed(3)}" title="Round ${i + 1}: ${m} mistakes"><b>${m}</b></span>`).join('');
 }
 
+/** What the auto-tuned knobs actually learned, per pair. Checked against the measured final knobs in the tests' numbers. */
+const AUTO_NOTES: Record<PairId, string> = {
+  j: 'Look at the knob picture: that’s not a J. The top-right knobs went up and the top-left ones went down, so all it checks now is “is the top-right busier than the top-left?”. That’s the cheapest difference between my J’s and backwards J’s, and it’s all it learned. Light up just the top-right corner and it’ll call it a J. Fix that with “Should be NO”.',
+  t: 'Look at the knob picture: top half up, bottom half down. All it checks now is “more light up top than down low?”. That’s the cheapest difference between a T and an upside-down T. Light up just the top row and it’ll call it a T. Fix that with “Should be NO”.',
+  l: 'This one took a while, because an L and a backwards L share their whole bottom bar and I made it handle six spots of each. The knobs look like noise, not an L. They just happen to put all six L’s above 0 and all six backwards L’s below. Draw something new and it may well get it wrong.',
+};
+
 export function mountSupervised(host: HTMLElement): SupervisedView {
-  let shapeId: ShapeId = 'l';
-  let model = createPerceptron();
-  let input = [...shapeById(shapeId).pixels];
-  let target: 0 | 1 = 1;
-  let selected = 4;
-  let phase = 0;
-  let last: LearningStep | null = null;
-  let history: number[] = [];
-  let training = detectionSet(shapeById(shapeId));
-  let handBest = 0;
-  let trainedBy: 'nobody' | 'hand' | 'algorithm' = 'nobody';
+  let pairId: PairId = 'j';
+  const pair = () => pairById(pairId);
+  let model = createNotchBoard();
+  let input = [...pair().yes[0]];
+  let preset: { kind: 'yes' | 'no'; spot: number } | null = { kind: 'yes', spot: 0 };
+  let selected = 0;
+  // Outline the picked knob's light only after someone actually picks a knob.
+  let showPick = false;
+  let flashes = new Map<number, 'up' | 'down'>();
+  let biasFlash: 'up' | 'down' | null = null;
+  let speed: Speed = 'normal';
+  // next: the next step to show; shown: the step on screen now; fixing: its knobs are about to turn.
+  let run: { plan: TunePlan; next: number; shown: number; fixing: boolean; timer: number; paused: boolean } | null = null;
+  let tuned: { pair: PairId; plan: TunePlan } | null = null;
+  let tuneHistory: number[] = [];
 
   const slide = slideSet();
-  let slideModel = createPerceptron();
+  let slideModel = createNotchBoard();
   let slideHistory: number[] = [];
   let proofOverride: Perceptron | null = null;
   let stack: Stack | null = null;
-  const shapeName = () => shapeById(shapeId).name;
+
+  const pairChip = (id: PairId) => {
+    const p = pairById(id);
+    return `<button role="radio" data-pair="${id}" aria-checked="false" aria-label="${p.yesName} versus ${p.noName}">${miniGrid(p.yes[0])}${miniGrid(p.no[0])}<span class="chip-label">${p.yesName} <i>vs</i> ${p.noName}</span></button>`;
+  };
 
   host.innerHTML = `
   <nav class="chapter-strip" aria-label="Chapters">${CHAPTERS.map(([id, t], i) => `<a href="#${id}"><b>${i + 1}</b>${t}</a>`).join('')}</nav>
 
   <section class="chapter" id="ch-1">
-    ${chapterHead(1, 'Meet the knob board.', 'Sixteen lights, sixteen knobs, one bias knob. Each knob says how much its light counts. It adds up knob × light for every light that’s on, adds the bias, and if the total hits 0 it says yes. That’s the whole machine. The first one, Rosenblatt’s Mark I in 1958, did this with motors turning real potentiometers. Mine lives in your browser.')}
-    <div id="perceptron-bench" class="bench" aria-label="Knob board">
-      <div class="bench-input">
-        <h3>Light it up</h3>
-        <p>Tap a light. On is 1, off is 0. That’s all the machine ever sees.</p>
-        <div class="led-grid">${Array.from({ length: SIZE }, (_, i) => `<button class="led" data-led="${i}" aria-label="Light ${i + 1}" aria-pressed="false"><span></span><small>${i + 1}</small></button>`).join('')}</div>
-        <label for="pattern">Load a shape</label>
-        <select id="pattern"><option value="custom">My own drawing</option>${SHAPES.map((s) => `<option value="${s.id}">${s.name}</option>`).join('')}</select>
-        <button class="lesson-quiet" id="clear-leds">Turn everything off</button>
-        <div class="teacher">
-          <label for="teacher-answer">The answer I’m teaching</label>
-          <select id="teacher-answer"><option value="1">1 · yes</option><option value="0">0 · no</option></select>
-          <p id="teacher-note"></p>
+    ${chapterHead(1, 'Meet the knob board.', 'Sixteen lights, sixteen knobs, one needle. Every light that’s on adds its knob to the needle, plus a bias knob. Needle at 0 or more: YES. Below 0: NO. That’s the whole machine.')}
+    <div class="machine" id="machine">
+      <div class="needle-bar" id="needle-bar">
+        <div class="needle-read"><span>Needle</span><strong id="needle-value">0</strong></div>
+        <div class="verdict" id="verdict" aria-live="polite"></div>
+        <div class="meter" aria-hidden="true"><i class="meter-zero"></i><i class="meter-needle" id="meter-needle"></i><span class="meter-no">NO</span><span class="meter-yes">YES</span></div>
+        <div class="run-mini" id="run-mini" hidden><span id="run-mini-text"></span><button class="mini-btn" id="run-pause">Pause</button><button class="mini-btn" id="run-stop">Stop</button></div>
+      </div>
+      <div class="machine-body">
+        <div class="m-panel">
+          <h3>Lights <small>tap to draw</small></h3>
+          <div class="m-grid m-lights" role="group" aria-label="Lights">${Array.from({ length: SIZE }, (_, i) => `<button class="m-led" data-led="${i}" aria-label="Light ${i + 1}" aria-pressed="false"><span></span></button>`).join('')}</div>
+        </div>
+        <div class="m-panel">
+          <h3>Knobs <small>tap one to turn it</small></h3>
+          <div class="m-grid m-knobs" role="group" aria-label="Knobs">${Array.from({ length: SIZE }, (_, i) => `<button class="m-knob" data-knob="${i}" aria-label="Knob ${i + 1}"><b></b></button>`).join('')}</div>
+        </div>
+        <div class="m-side">
+          <div class="tuner">
+            <div class="tune"><span id="tune-label">Knob 1</span><button class="step" id="knob-down" aria-label="Turn the picked knob down one notch">−</button><output id="knob-out">0</output><button class="step" id="knob-up" aria-label="Turn the picked knob up one notch">+</button></div>
+            <div class="tune"><span>Bias</span><button class="step" id="bias-down" aria-label="Turn the bias down one notch">−</button><output id="bias-out">0</output><button class="step" id="bias-up" aria-label="Turn the bias up one notch">+</button></div>
+          </div>
+          <p class="needle-math" id="needle-math"></p>
+          <div class="teach-row">
+            <button class="teach yes" id="teach-yes">Should be YES</button>
+            <button class="teach no" id="teach-no">Should be NO</button>
+          </div>
+          <p class="machine-caption" id="machine-caption" aria-live="polite"></p>
+          <div class="machine-tools" id="machine-tools"></div>
         </div>
       </div>
-      <div class="bench-weights">
-        <h3>Sixteen knobs, one per light</h3>
-        <p>Drag a knob up or down to turn it (arrow keys work too). Green pushes toward yes, rust pushes toward no.</p>
-        <div class="weight-knobs">${Array.from({ length: SIZE }, (_, i) => `<div class="knob-cell" data-cell="${i}"><span class="knob-face" role="slider" tabindex="0" data-knob="${i}" aria-label="Knob ${i + 1}" aria-valuemin="${-KNOB_LIMIT}" aria-valuemax="${KNOB_LIMIT}"><i></i></span><output id="knob-value-${i}">0.00</output></div>`).join('')}</div>
-        <div class="fine-tune"><label for="knob-fine" id="knob-fine-label"></label><input id="knob-fine" type="range" min="${-KNOB_LIMIT}" max="${KNOB_LIMIT}" step=".05"><output id="knob-fine-value"></output></div>
-        <div class="fine-tune"><label for="bias">Bias <span>where the line starts before any light counts</span></label><input id="bias" type="range" min="${-KNOB_LIMIT}" max="${KNOB_LIMIT}" step=".05"><output id="bias-value"></output></div>
-        <div class="beat-box" aria-live="polite"><span>Can you beat the algorithm?</span><strong id="hand-score"></strong><p id="hand-note"></p></div>
-      </div>
-      <div class="bench-result">
-        <h3>Follow the math</h3>
-        <div class="signal-stage" id="signal-input"><span>Picked light × its knob</span><strong id="contribution"></strong><p id="contribution-words"></p></div>
-        <div class="signal-stage" id="signal-sum"><span>Add all sixteen + bias</span><strong id="weighted-sum"></strong><p>Below 0 is a no. 0 or more is a yes.</p></div>
-        <div class="decision" id="decision"><span class="output-led"></span><div><span>The machine says</span><strong id="lesson-prediction"></strong></div></div>
-        <p id="match-message"></p>
-        <label for="learning-rate">Learning rate</label>
-        <select id="learning-rate"><option value=".1">0.10 · baby steps</option><option value=".2" selected>0.20 · normal steps</option><option value=".5">0.50 · big jumps</option></select>
-        <button class="lesson-primary" id="trace-step">Show me one learning step</button>
-        <p class="trace-caption" id="trace-caption" aria-live="polite"></p>
-        <button class="lesson-quiet" id="reset-perceptron">Reset the knobs</button>
-      </div>
-    </div>
-  </section>
-
-  <section class="chapter rule-section" id="ch-2">
-    <div>
-      ${chapterHead(2, 'A mistake turns a knob.', 'Knobs are the memory. Guessing only reads them. Learning is the only thing that turns them, and only when it got something wrong.')}
-      <div class="rule-formula">Δknob = rate × (answer − guess) × light</div>
-      <p>The bias moves too: Δbias = rate × (answer − guess). Right answer? Nothing moves. Light off? Its knob doesn’t move either, it had nothing to do with the mistake. Hit “Show me one learning step” up there and watch it happen for real.</p>
-    </div>
-    <div class="worked-update"><h3 id="update-heading"></h3><p id="update-equation"></p><p id="update-detail"></p></div>
-  </section>
-
-  <section class="chapter" id="ch-3">
-    <div class="practice-section teach-section">
-      <div>
-        ${chapterHead(3, 'Teach it the L.', 'Turning sixteen knobs by hand is a pain. So let the rule do it, over and over, one round at a time.')}
-        <p id="teach-copy"></p>
-        <label for="target-shape">Or teach it a different shape</label>
-        <select id="target-shape">${SHAPES.map((s) => `<option value="${s.id}">${s.name}</option>`).join('')}</select>
-        <div class="practice-controls">
-          <button id="train-pass" class="lesson-primary">Train one round</button>
-          <button id="train-converge" class="lesson-secondary">Train till it stops messing up</button>
-          <button id="test-all" class="lesson-secondary">Test every pattern (all 65,536)</button>
+      <div class="auto-dock">
+        <div class="auto-head">
+          <h3>Auto-tune</h3>
+          <p>Pick a pair and hit go. It starts from fresh knobs and shows it the shape at every spot it fits (should be YES) and its mirror at every spot (should be NO). Wrong? The lit knobs turn one notch. It keeps going round until a whole round has zero mistakes.</p>
         </div>
-        <p id="training-result" aria-live="polite"></p>
-        <p id="test-result" class="test-result" aria-live="polite"></p>
+        <div class="pair-chips" role="radiogroup" aria-label="Shape pair">${PAIRS.map((p) => pairChip(p.id)).join('')}</div>
+        <div class="auto-controls">
+          <button class="lesson-primary" id="auto-go">Auto-tune</button>
+          <button class="lesson-secondary" id="auto-pause" disabled>Pause</button>
+          <button class="lesson-secondary" id="auto-stop" disabled>Stop</button>
+          <div class="speed" role="group" aria-label="Speed">${(['slow', 'normal', 'fast'] as Speed[]).map((s) => `<button data-speed="${s}" aria-pressed="${s === speed}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>
+        </div>
+        <p class="auto-status" id="auto-status" aria-live="polite"></p>
+        <div class="practice-strip" id="practice-strip" aria-label="Practice set"></div>
       </div>
+    </div>
+    <div class="machine-after">
       <div class="teach-side">
         <h3>Mistakes per round</h3>
-        <div class="mistake-chart" id="mistake-chart" role="img" aria-label="Mistakes per training round"></div>
-        <h3>What the knobs look like now</h3>
-        <div class="knob-picture"><span id="knob-picture"></span><p>Green where the shape’s lights are, rust everywhere else. After training, the knobs basically <em>are</em> a picture of the shape.</p></div>
+        <div class="mistake-chart" id="mistake-chart" role="img" aria-label="Mistakes per auto-tune round"></div>
+        <h3>What the knobs look like</h3>
+        <div class="knob-picture"><span id="knob-picture"></span><p id="auto-note"></p></div>
+      </div>
+      <div class="score-line-block">
+        <h3>To the machine, every pattern is one number.</h3>
+        <p>Each dot is one practice pattern sitting at its needle value. Green ones should be YES, rust ones NO. Auto-tune and watch them slide to the right side of 0. A ring means it’s on the wrong side right now.</p>
+        <svg class="score-line" id="line-home" role="img"></svg>
+        ${scoreLineKey}
       </div>
     </div>
-    <div class="score-line-block">
-      <h3>To the machine, every pattern is just one number.</h3>
-      <p>Each dot is one practice pattern, sitting at its score. Yes-answers stack up, no-answers hang down. Train a round and watch them slide to the right side of the line. Any dot with a ring is on the wrong side, that’s a mistake.</p>
-      <svg class="score-line" id="line-home" role="img"></svg>
-      ${scoreLineKey}
-    </div>
+    <details class="rule-one-line">
+      <summary>The rule in one line, for the curious</summary>
+      <p><code>Δknob = rate × (answer − guess) × light</code></p>
+      <p>Answer and guess are 1 (YES) or 0 (NO). Right answer: 1 − 1 or 0 − 0 is 0, so nothing moves. Said NO but should be YES: +1, the lit knobs go up. Said YES but should be NO: −1, the lit knobs go down. Light off: × 0, that knob stays put. The rate is one notch here, and the bias moves like a knob whose light is always on. That’s Rosenblatt’s perceptron rule from 1958, and if a knob setting that gets everything right exists, it’s guaranteed to find one.</p>
+    </details>
   </section>
 
-  <section class="chapter draw-panel" id="ch-4"></section>
-
-  <section class="chapter" id="ch-5">
+  <section class="chapter" id="ch-2">
     <div class="practice-section">
       <div>
-        ${chapterHead(5, 'Now slide the L.', 'Same board, same rule, one tiny change: the L can sit anywhere it fits. That’s six spots.')}
-        <p>Clean L’s only this time. My practice set: the six L’s (yes), reverse L’s and T’s at every spot, and a few random patterns (no). ${slide.length} patterns total. Should be easy, right?</p>
+        ${chapterHead(2, 'Now slide the L.', 'Same board, same one-notch rule, one tiny change: the L can sit anywhere it fits. That’s six spots.')}
+        <p>Clean L’s only this time. My practice set: the six L’s (YES), backwards L’s and T’s at every spot, and a few random patterns (NO). ${slide.length} patterns total. Should be easy, right?</p>
         <div class="practice-controls">
           <button id="slide-pass" class="lesson-primary">Train one round</button>
           <button id="slide-fifty" class="lesson-secondary">Train ${MAX_PASSES} rounds</button>
@@ -170,15 +193,15 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
       </div>
     </div>
     <div class="score-line-block">
-      <h3>Same score line, new job.</h3>
-      <p>This time the dots never fully split. Fix one L and another one slides back over the line.</p>
+      <h3>Same line, new job.</h3>
+      <p>This time the dots never fully split. Fix one L and another one slides back over 0.</p>
       <svg class="score-line" id="line-slide" role="img"></svg>
       ${scoreLineKey}
     </div>
   </section>
 
-  <section class="chapter proof-section" id="ch-6">
-    ${chapterHead(6, 'Why it can’t: four patterns.', 'Two L’s. Two not-L’s. Count the lights.')}
+  <section class="chapter proof-section" id="ch-3">
+    ${chapterHead(3, 'Why it can’t: four patterns.', 'Two L’s. Two not-L’s. Count the lights.')}
     <div class="proof-card">
       <div class="proof-row" id="proof-row"></div>
       <div class="proof-sum">
@@ -193,14 +216,14 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
         <button class="lesson-quiet" id="proof-back">Back to the trained knobs</button>
       </div>
     </div>
-    <p class="proof-words">The score is just knobs added up. So those two totals are always equal, whatever the knobs are. If both L’s clear the line, at least one not-L clears it too. Three out of four is the best any setting can do. No amount of training fixes that. It’s XOR hiding in a 4×4 grid, the exact wall Minsky and Papert wrote a whole book about in 1969.</p>
+    <p class="proof-words">The needle is just knobs added up. So those two totals are always equal, whatever the knobs are. If both L’s clear 0, at least one not-L clears it too. Three out of four is the best any setting can do. No amount of training fixes that. It’s XOR hiding in a 4×4 grid, the exact wall Minsky and Papert wrote a whole book about in 1969.</p>
   </section>
 
-  <section class="chapter" id="ch-7">
+  <section class="chapter" id="ch-4">
     <div class="practice-section">
       <div>
-        ${chapterHead(7, 'Stack boards.', 'One board can only draw one straight line between yes and no. So use six.')}
-        <p>Board 1 only answers “is it the L at spot 1?”, board 2 “the L at spot 2?”, and so on. Each of those is an easy one-board job, chapter 3 already showed that. Then an OR on top: if any board says yes, the answer’s yes. That’s a second layer.</p>
+        ${chapterHead(4, 'Stack boards.', 'One board can only draw one straight line between YES and NO. So use six.')}
+        <p>Board 1 only answers “is it the L at spot 1?”, board 2 “the L at spot 2?”, and so on. Each of those is an easy one-board job. Then an OR on top: if any board says YES, the answer’s YES. That’s a second layer.</p>
         <div class="practice-controls"><button id="stack-train" class="lesson-primary">Train six boards</button></div>
         <p id="stack-result" class="test-result" aria-live="polite"></p>
       </div>
@@ -209,51 +232,58 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
         <div class="stack-boards" id="stack-boards"></div>
       </div>
     </div>
-    <p class="plot-twist"><strong>Cheat alert.</strong> I told each board which spot is its job. A real network with a hidden layer has to work that split out by itself, that’s what backprop does, and it’s how pretty much every modern net learns. Also, it’s not perfect: it still says yes to plenty of busy patterns it never practised. My practice set is tiny (${slide.length} patterns). With 58 it hits 98%.</p>
+    <p class="plot-twist"><strong>Cheat alert.</strong> I told each board which spot is its job. A real network with a hidden layer has to work that split out by itself. That’s what backprop does, and it’s how pretty much every modern net learns. Also, it’s not perfect: it still says YES to plenty of busy patterns it never practised. My practice set is tiny (${slide.length} patterns). With 58 it hits 99%.</p>
   </section>
-  <section class="draw-panel" id="stack-draw"></section>`;
+  <section class="draw-panel" id="stack-draw"></section>
+
+  <section class="chapter cat-chapter" id="ch-5">
+    ${chapterHead(5, 'From 16 lights to a photo of a cat.', 'Cats vs dogs is the same machine, way bigger. Here’s why one board can’t do it, and the trick that can.')}
+    <div class="cat-facts">
+      <div><strong>150,528</strong><span>numbers in one small photo: 224 × 224 pixels × red, green, blue. My board has 16.</span></div>
+      <div><strong>Anywhere</strong><span>A cat can sit anywhere in the frame, at any size, in any light. That’s chapter 2’s wall, only way worse.</span></div>
+      <div><strong>~60 million</strong><span>knobs in AlexNet (2012), the net that made everyone take this seriously. ResNet-50 (2015) has ~25 million.</span></div>
+    </div>
+    <div class="cat-trick">
+      <div>
+        <h3>The trick: one small board, slid everywhere.</h3>
+        <p>A convolutional network (a CNN) doesn’t give every spot its own knobs. It takes one small board, called a <em>filter</em>, maybe 3 × 3 pixels, and slides it over the whole image, using the same knobs at every spot. That’s chapter 4’s six boards, except they all share one set of knobs. Then it asks “did it fire anywhere?”.</p>
+        <p>Try it on my grid: one 3 × 2 L filter, slid to all six spots. Six knobs total, and it finds the L wherever you put it.</p>
+      </div>
+      <div class="filter-card">
+        <span>The filter</span>
+        <span class="filter-grid">${L_FILTER.weights.map((w) => `<i class="${w > 0 ? 'pos' : 'neg'}">${sg(w)}</i>`).join('')}</span>
+        <small>+1 where the L is, −1 where it isn’t. Fires at ${FILTER_FIRES_AT}.</small>
+      </div>
+    </div>
+    <section class="draw-panel" id="cnn-draw"></section>
+    <h3 class="cnn-title">Then stack it, layer after layer.</h3>
+    <div class="cnn-flow" role="img" aria-label="Illustration: photo, then edges, then corners and textures, then ears eyes and fur, then a final vote: cat or dog">
+      <div><svg viewBox="0 0 80 60" aria-hidden="true"><rect x="6" y="4" width="68" height="52" rx="6" class="f-bg"/><path d="M28 44c0-10 6-16 12-16s12 6 12 16z" class="f-fill"/><path d="M29 30l3-10 6 7M51 30l-3-10-6 7" class="f-line"/><circle cx="36" cy="36" r="1.6" class="f-dot"/><circle cx="44" cy="36" r="1.6" class="f-dot"/></svg><b>Photo</b><span>150,528 numbers</span></div>
+      <div><svg viewBox="0 0 80 60" aria-hidden="true"><path d="M12 14l14 0M12 24l14 6M40 12v14M54 12l12 12M14 42h16M44 38l16-4M20 50l10-8M58 44v10" class="f-line"/></svg><b>Edges</b><span>tiny filters: lines, blobs</span></div>
+      <div><svg viewBox="0 0 80 60" aria-hidden="true"><path d="M12 12v12h12M44 12h14v14M14 44l8-8 8 8M44 40l4 4 4-4 4 4 4-4 4 4" class="f-line"/></svg><b>Corners, textures</b><span>edges combined</span></div>
+      <div><svg viewBox="0 0 80 60" aria-hidden="true"><path d="M10 34l8-22 8 22z" class="f-line"/><circle cx="46" cy="22" r="7" class="f-line"/><circle cx="46" cy="22" r="2" class="f-dot"/><path d="M36 46c4-4 8 4 12 0s8 4 12 0" class="f-line"/></svg><b>Ears, eyes, fur</b><span>parts</span></div>
+      <div class="cnn-vote"><svg viewBox="0 0 80 60" aria-hidden="true"><rect x="10" y="16" width="52" height="10" rx="3" class="f-fill"/><rect x="10" y="34" width="8" height="10" rx="3" class="f-fill dim"/><text x="10" y="12" class="f-text">cat</text><text x="10" y="56" class="f-text">dog</text></svg><b>Last board votes</b><span>cat or dog</span></div>
+    </div>
+    <p class="caption-note">Illustration, not a real network. But real first-layer filters really do end up looking like edge and colour-blob detectors when you plot them; the deeper layers get harder to name.</p>
+    <p class="cat-train">Training is the same move as my notch: show a labelled photo, check the answer, nudge the knobs that were to blame. The differences: millions of knobs, tiny nudges instead of whole notches, and backprop working out the blame through every layer at once. And lots of photos: ImageNet, the set AlexNet learned from, has about 1.2 million labelled ones.</p>
+  </section>`;
 
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => host.querySelector('#' + id) as T;
   const svg = (id: string) => host.querySelector<SVGSVGElement>('#' + id)!;
+  const ledEls = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-led]'));
+  const knobEls = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-knob]'));
 
-  // ---- chapter 4: fool it ----------------------------------------------------
-  const inPractice = (p: number[]) => training.some((e) => e.input.join('') === p.join(''));
-  const drawTest = mountDrawTest($('ch-4'), {
-    id: 'sup',
-    title: '<span class="chapter-num" aria-hidden="true">4</span>Now try to fool it.',
-    hint: 'Draw anything. It goes through the knobs you just trained and shows up on the score line above as a diamond. Nothing learns here, it only answers.',
-    evaluate: (p) => {
-      const r = predict(model, p);
-      const truth = isShape(p, shapeById(shapeId));
-      renderScoreLine(svg('line-home'), dotsFor(model, training), r.sum);
-      return `<strong class="${r.prediction ? 'yes' : 'no'}">${r.prediction ? `Yep, that’s ${withArticle(shapeName())}` : `Nope, not ${withArticle(shapeName())}`}</strong>
-        <span>Score ${f(r.sum)}, ${Math.abs(r.sum).toFixed(2)} ${r.sum >= 0 ? 'over' : 'under'} the line.</span>
-        <small>${r.prediction === truth ? 'That matches my rule (one light off still counts).' : `You fooled it! By my rule this ${truth ? 'is' : 'isn’t'} ${withArticle(shapeName())}.`}</small>
-        ${r.prediction !== truth ? `<button class="lesson-secondary" data-add-practice>${inPractice(p) ? 'Already in practice, train again' : 'Add this to practice'}</button>` : ''}`;
-    },
-  });
-
-  $('ch-4').addEventListener('click', (e) => {
-    if (!(e.target as HTMLElement).closest('[data-add-practice]')) return;
-    const p = drawTest.pattern();
-    if (!inPractice(p)) training = [...training, { input: p, target: isShape(p, shapeById(shapeId)), name: p.join('') }];
-    describeShapes();
-    $('training-result').textContent = `Added. The practice set is now ${training.length} patterns. Hit “Train till it stops messing up” and try the same drawing again.`;
-    $('training-result').scrollIntoView({ block: 'center', behavior: 'smooth' });
-    drawAll();
-  });
-
-  // ---- chapter 7's draw test: one board vs six --------------------------------
+  // ---- chapter 4's draw test: one board vs six --------------------------------
   const notL = (k: number) => ({ id: `no${k + 1}`, name: `Not-L ${k + 1}`, pixels: PROOF.no[k] });
   const stackDraw = mountDrawTest($('stack-draw'), {
     id: 'stk',
     title: 'Draw one. One board vs six.',
-    hint: 'Same drawing, two machines: the lone board from chapter 5 and the stack from chapter 7. Try an L somewhere new, then mess with it.',
+    hint: 'Same drawing, two machines: the lone board from chapter 2 and the stack from chapter 4. Try an L somewhere new, then mess with it.',
     start: L_SPOTS[4],
     presets: [
       { id: 'spot1', name: 'L spot 1', pixels: L_SPOTS[0] },
       { id: 'spot5', name: 'L spot 5', pixels: L_SPOTS[4] },
-      shapeById('j'), shapeById('t'), notL(0), notL(1),
+      { id: 'bl', name: 'Backwards L', pixels: J_SPOTS[0] }, shapeById('t'), notL(0), notL(1),
     ],
     evaluate: (p) => {
       const truth = isAnyL(p);
@@ -263,94 +293,351 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
       const six = votes ? (fired.length ? 1 : 0) : null;
       const spot = L_SPOTS.findIndex((s) => s.join('') === p.join(''));
       return `<strong class="${truth ? 'yes' : 'no'}">${truth ? `That’s an L (spot ${spot + 1})` : 'Not a clean L'}</strong>
-        <span>One board: ${one ? 'yes' : 'no'} ${one === truth ? '✓' : '✗'}</span>
-        <span>${six === null ? 'Six boards: not trained yet, hit “Train six boards”.' : `Six boards: ${six ? `yes (board ${fired.join(', ')} fired)` : 'no, nobody fired'} ${six === truth ? '✓' : '✗'}`}</span>`;
+        <span>One board: ${one ? 'YES' : 'NO'} ${one === truth ? '✓' : '✗'}</span>
+        <span>${six === null ? 'Six boards: not trained yet, hit “Train six boards”.' : `Six boards: ${six ? `YES (board ${fired.join(', ')} fired)` : 'NO, nobody fired'} ${six === truth ? '✓' : '✗'}`}</span>`;
     },
   });
 
-  // ---- knob board ------------------------------------------------------------
-  function setKnob(i: number, value: number) {
-    model.weights[i] = Math.max(-KNOB_LIMIT, Math.min(KNOB_LIMIT, Math.round(value * 100) / 100));
-    selected = i;
-    trainedBy = 'hand';
-    cancelTrace();
-    drawBench();
+  // ---- chapter 5's filter demo -------------------------------------------------
+  const cnnDraw = mountDrawTest($('cnn-draw'), {
+    id: 'cnn',
+    title: 'Slide one filter.',
+    hint: 'Draw anything. The filter visits all six spots with the same six knobs. Each cell on the right is one spot: it lights up where the filter fires.',
+    start: L_SPOTS[4],
+    presets: [
+      { id: 'c1', name: 'L spot 1', pixels: L_SPOTS[0] },
+      { id: 'c5', name: 'L spot 5', pixels: L_SPOTS[4] },
+      { id: 'cb', name: 'Backwards L', pixels: J_SPOTS[2] },
+      { id: 'cx', name: 'L + clutter', pixels: L_SPOTS[1].map((v, i) => (i === 12 || i === 15 ? 1 : v)) },
+    ],
+    evaluate: (p) => {
+      const scores = slideFilter(p);
+      const fired = scores.map((s, k) => (s >= FILTER_FIRES_AT ? k : -1)).filter((k) => k >= 0);
+      return `<strong class="${fired.length ? 'yes' : 'no'}">${fired.length ? `Found an L at spot ${fired.map((k) => k + 1).join(' and ')}` : 'No L anywhere'}</strong>
+        <span class="feature-map" aria-label="Filter score at each of the six spots">${scores.map((s) => `<i class="${s >= FILTER_FIRES_AT ? 'fire' : ''}">${sg(s)}</i>`).join('')}</span>
+        <small>That little 2 × 3 map is the filter’s output: one score per spot. In a real CNN, maps like this feed the next layer.</small>`;
+    },
+  });
+
+  // ---- the machine ---------------------------------------------------------------
+  const target = () => pair().yesName;
+
+  function knobFace(el: HTMLElement, w: number, max: number) {
+    el.style.setProperty('--a', (Math.abs(w) / max).toFixed(3));
+    el.style.setProperty('--r', `${Math.max(-1, Math.min(1, w / 6)) * 135}deg`);
+    el.classList.toggle('pos', w > 0);
+    el.classList.toggle('neg', w < 0);
   }
 
-  function scoreHand() {
-    const correct = correctOn(model, training);
-    if (trainedBy === 'hand') handBest = Math.max(handBest, correct);
-    $('hand-score').textContent = `${correct}/${training.length} practice patterns right`;
-    $('hand-note').textContent = trainedBy === 'algorithm'
-      ? `That’s the algorithm${history.length ? ` after ${history.length} round${history.length === 1 ? '' : 's'}` : ''}. Your best by hand: ${handBest}/${training.length}. Rematch? Hit “Reset the knobs”.`
-      : `Set the knobs so it says yes to the ${shapeName()} (one light off still counts) and no to everything else in the practice set. ${handBest ? `Your best so far: ${handBest}/${training.length}.` : 'Then scroll to chapter 3 and let the algorithm have a go.'}`;
-  }
-
-  function drawKnobs() {
-    const max = Math.max(1e-6, ...model.weights.map(Math.abs));
-    host.querySelectorAll<HTMLElement>('[data-cell]').forEach((el, i) => {
-      const w = model.weights[i];
-      el.classList.toggle('selected', i === selected);
-      const face = el.querySelector<HTMLElement>('.knob-face')!;
-      face.style.setProperty('--a', (Math.abs(w) / max).toFixed(3));
-      face.classList.toggle('neg', w < 0);
-      face.setAttribute('aria-valuenow', w.toFixed(2));
-      face.querySelector('i')!.style.transform = `rotate(${Math.max(-1, Math.min(1, w / KNOB_LIMIT)) * 135}deg)`;
-      $('knob-value-' + i).textContent = f(w);
-    });
-    $('knob-fine-label').innerHTML = `Knob ${selected + 1} <span>fine-tune the one you picked</span>`;
-    const fine = $<HTMLInputElement>('knob-fine');
-    fine.value = String(model.weights[selected]);
-    fine.setAttribute('aria-label', `Knob ${selected + 1}`);
-    $('knob-fine-value').textContent = f(model.weights[selected]);
-    const bias = $<HTMLInputElement>('bias');
-    bias.value = String(model.bias);
-    $('bias-value').textContent = f(model.bias);
-    $('knob-picture').innerHTML = miniGrid(model.weights, 'signed', 'big');
-  }
-
-  /** Everything in chapter 1 + 2. Cheap enough to run on every knob drag. */
-  function drawBench() {
-    const result = predict(model, input);
-    host.querySelectorAll<HTMLButtonElement>('[data-led]').forEach((el, i) => {
+  function renderMachine() {
+    const p = pair();
+    const sum = predict(model, input).sum;
+    const yes = sum >= 0;
+    ledEls.forEach((el, i) => {
       el.classList.toggle('on', !!input[i]);
+      el.classList.toggle('picked', showPick && i === selected);
       el.setAttribute('aria-pressed', String(!!input[i]));
     });
-    drawKnobs();
-    $('contribution').textContent = `${input[selected]} × ${f(model.weights[selected])} = ${f(result.contributions[selected])}`;
-    $('contribution-words').textContent = input[selected] ? `Light ${selected + 1} is on, so its knob ${model.weights[selected] < 0 ? 'pulls the total down' : 'adds to the total'}.` : `Light ${selected + 1} is off. Anything × 0 is 0, so it doesn’t count.`;
-    $('weighted-sum').textContent = `${f(result.contributions.reduce((a, b) => a + b, 0))} ${model.bias >= 0 ? '+' : '−'} ${Math.abs(model.bias).toFixed(2)} = ${f(result.sum)}`;
-    $('lesson-prediction').textContent = result.prediction ? '1 · yes' : '0 · no';
-    $('decision').classList.toggle('yes', !!result.prediction);
-    $('match-message').textContent = result.prediction === target ? 'Matches the answer. Nothing to fix here.' : `I say ${target}, it says ${result.prediction}. That’s a mistake, so learning will turn some knobs.`;
-    $<HTMLSelectElement>('teacher-answer').value = String(target);
-    $('update-heading').textContent = `Watch knob ${selected + 1}`;
-    if (last) {
-      $('update-equation').textContent = `${f(last.before.weights[selected])} + (${last.before.rate} × ${last.error} × ${last.input[selected]}) = ${f(last.after.weights[selected])}`;
-      $('update-detail').textContent = `Last update: knob ${selected + 1} moved ${f(last.deltas[selected])}, bias moved ${f(last.biasDelta)}. Error was ${last.target} − ${last.prediction} = ${last.error}.`;
-    } else {
-      $('update-equation').textContent = 'Run a learning step and the real numbers show up here.';
-      $('update-detail').textContent = '';
+    const max = Math.max(3, ...model.weights.map(Math.abs));
+    knobEls.forEach((el, i) => {
+      const w = model.weights[i];
+      knobFace(el, w, max);
+      el.querySelector('b')!.textContent = sg(w);
+      el.classList.toggle('selected', i === selected);
+      el.classList.toggle('lit', !!input[i]);
+      el.classList.remove('up', 'down');
+      const fl = flashes.get(i);
+      if (fl) { void el.offsetWidth; el.classList.add(fl); }
+      el.setAttribute('aria-label', `Knob ${i + 1}: ${sg(w)}${input[i] ? ', its light is on' : ''}`);
+    });
+    $('tune-label').textContent = `Knob ${selected + 1}`;
+    $('knob-out').textContent = sg(model.weights[selected]);
+    const biasOut = $('bias-out');
+    biasOut.textContent = sg(model.bias);
+    biasOut.classList.remove('up', 'down');
+    if (biasFlash) { void biasOut.offsetWidth; biasOut.classList.add(biasFlash); }
+
+    $('needle-value').textContent = sg(sum);
+    const reach = Math.max(8, Math.abs(sum));
+    $('meter-needle').style.left = `${50 + (sum / reach) * 46}%`;
+    const verdict = $('verdict');
+    verdict.className = `verdict ${yes ? 'yes' : 'no'}`;
+    verdict.innerHTML = yes ? `<b>YES</b><span>it recognises ${article(target())} ${target()}</span>` : `<b>NO</b><span>not ${article(target())} ${target()}</span>`;
+
+    const on = input.map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
+    $('needle-math').innerHTML = !on.length
+      ? `No lights on, so it’s just the bias: <b>${sg(model.bias)}</b>`
+      : on.length <= 8
+        ? `Lit knobs ${on.map((i) => sg(model.weights[i])).join(' ')} · bias ${sg(model.bias)} → needle <b>${sg(sum)}</b>`
+        : `${on.length} lit knobs add up to ${sg(sum - model.bias)} · bias ${sg(model.bias)} → needle <b>${sg(sum)}</b>`;
+
+    // Presets for this pair.
+    $('machine-tools').innerHTML = `<span>Load</span>
+      <button data-load="yes">${miniGrid(p.yes[0])}${p.yesName}</button>
+      <button data-load="no">${miniGrid(p.no[0])}${p.noName}</button>
+      <button data-load="move" ${preset ? '' : 'disabled'}>Move it →</button>
+      <button data-load="clear">Clear lights</button>
+      <button data-load="fresh">Fresh knobs</button>`;
+
+    // Pair chips.
+    host.querySelectorAll<HTMLButtonElement>('[data-pair]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.pair === pairId)));
+    host.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.speed === speed)));
+
+    // Run controls.
+    const running = !!run;
+    $<HTMLButtonElement>('auto-go').textContent = run?.paused ? 'Resume' : running ? 'Tuning…' : tuned?.pair === pairId ? 'Auto-tune again' : 'Auto-tune';
+    $<HTMLButtonElement>('auto-go').disabled = running && !run!.paused;
+    $<HTMLButtonElement>('auto-pause').disabled = !running || run!.paused;
+    $<HTMLButtonElement>('auto-stop').disabled = !running;
+    $('run-mini').hidden = !running;
+    if (run) {
+      const step = run.plan.steps[Math.max(0, run.shown)];
+      $('run-mini-text').textContent = `${run.paused ? 'Paused · ' : ''}Round ${step.round} · ${step.index + 1}/${pairSet(p).length}`;
+      $('run-pause').textContent = run.paused ? 'Resume' : 'Pause';
     }
-    scoreHand();
-    drawTest.refresh();
+
+    renderStrip();
+    $('mistake-chart').innerHTML = mistakeBars(tuneHistory, 'Hit Auto-tune and the mistakes per round show up here.');
+    $('knob-picture').innerHTML = miniGrid(model.weights, 'signed', 'big');
+    $('auto-note').textContent = tuned && tuned.pair === pairId && !run
+      ? AUTO_NOTES[pairId]
+      : 'Green knobs push the needle toward YES, rust ones toward NO. After auto-tune, look here to see what it actually learned.';
+    renderScoreLine(svg('line-home'), dotsFor(model, pairSet(p)), on.length ? sum : null);
   }
 
-  function describeShapes() {
-    const shape = shapeById(shapeId);
-    Array.from($<HTMLSelectElement>('pattern').options).slice(1).forEach((o) => (o.dataset.description = o.value === shapeId ? 'Answer 1 · this is the shape' : `Answer 0 · not ${withArticle(shape.name)}`));
-    $('teacher-note').textContent = `Right now I’m teaching “is this ${withArticle(shape.name)}?”. Flip the answer if you want to mess with it.`;
-    const pos = training.filter((e) => e.target === 1).length;
-    $('teach-copy').textContent = `My practice set: the ${shape.name} and the ${shape.name} with any one light flipped (${pos} yeses, one light off still counts), plus the other six shapes and their one-light flips (${training.length - pos} nos). One round shows it all ${training.length} once, and it fixes each mistake as it goes.`;
+  function renderStrip() {
+    const set = pairSet(pair());
+    const current = run && run.shown >= 0 ? run.plan.steps[run.shown] : null;
+    $('practice-strip').innerHTML = `<span class="strip-label">${current ? `Round ${current.round}` : 'Practice set'} · ✓ = needle on the right side</span>` + set.map((e, k) => {
+      let mark: string;
+      if (run) {
+        const at = current ? (current.round - 1) * set.length + k : Infinity;
+        mark = current && at <= run.shown ? (run.plan.steps[at].wrong ? '✗' : '✓') : '·';
+      } else mark = predict(model, e.input).prediction === e.target ? '✓' : '✗';
+      const cls = mark === '✓' ? 'ok' : mark === '✗' ? 'bad' : '';
+      return `<div class="strip-item ${e.target ? 'is-yes' : 'is-no'} ${current && current.index === k ? 'now' : ''} ${cls}" title="${e.name}: should be ${e.target ? 'YES' : 'NO'}">${miniGrid(e.input)}<em>${mark}</em></div>`;
+    }).join('');
   }
 
-  // ---- chapters 5–7 ----------------------------------------------------------
+  const caption = (html: string) => { $('machine-caption').innerHTML = html; };
+  const status = (html: string) => { $('auto-status').innerHTML = html; };
+  const clearFlashes = () => { flashes = new Map(); biasFlash = null; };
+
+  function flashFrom(before: Perceptron, after: Perceptron) {
+    flashes = new Map();
+    after.weights.forEach((w, i) => { if (w !== before.weights[i]) flashes.set(i, w > before.weights[i] ? 'up' : 'down'); });
+    biasFlash = after.bias === before.bias ? null : after.bias > before.bias ? 'up' : 'down';
+  }
+
+  // ---- teaching by hand ------------------------------------------------------------
+  function teach(want: 0 | 1) {
+    stopRun(false);
+    const s = learn(model, input, want);
+    const what = nameOf(pair(), input) ?? 'your drawing';
+    const wantWord = want ? 'YES' : 'NO';
+    if (!s.error) {
+      clearFlashes();
+      caption(`Already right: the needle says ${wantWord} to ${what}, which is what you wanted. Nothing to turn.`);
+    } else {
+      model = s.after;
+      flashFrom(s.before, s.after);
+      const k = lit(input);
+      const after = predict(model, input);
+      caption(`It said ${s.prediction ? 'YES' : 'NO'} to ${what}, so I turned ${k ? `the ${k} lit knob${k === 1 ? '' : 's'}` : 'no knobs (nothing’s lit)'} ${want ? 'up' : 'down'} one notch, and the bias too. Needle ${sg(s.sum)} → ${sg(after.sum)}. ${after.prediction === want ? 'Fixed.' : `Still ${after.prediction ? 'YES' : 'NO'}, press it again.`}`);
+    }
+    renderMachine();
+  }
+
+  // ---- auto-tune playback ------------------------------------------------------------
+  function stopRun(announce = true) {
+    if (!run) return;
+    clearTimeout(run.timer);
+    const step = run.plan.steps[Math.max(0, run.shown)];
+    run = null;
+    if (announce) status(`Stopped in round ${step.round}. The knobs stay where they got to. Hit Auto-tune to start again from fresh knobs.`);
+  }
+
+  function schedule(ms: number) { if (run) run.timer = window.setTimeout(tick, ms); }
+
+  function tick() {
+    if (!run || run.paused) return;
+    const { plan } = run;
+    const t = SPEEDS[speed];
+    const setLen = pairSet(pair()).length;
+    if (run.fixing) {
+      // Fix: turn the lit knobs one notch.
+      const step = plan.steps[run.shown];
+      const what = nameOf(pair(), step.example.input) ?? step.example.name;
+      model = step.after;
+      flashFrom(step.before, step.after);
+      run.fixing = false;
+      tuneHistory = historyUpTo(plan, run.shown + 1);
+      caption(`<b class="bad">✗</b> It said ${step.said ? 'YES' : 'NO'} to ${what}, so the ${lit(step.example.input)} lit knobs go ${step.example.target ? 'up' : 'down'} one notch, and the bias too. Needle ${sg(step.needle)} → ${sg(predict(model, step.example.input).sum)}.`);
+      renderMachine();
+      schedule(t.turn);
+      return;
+    }
+    if (run.next >= plan.steps.length) { finish(); return; }
+    // Look: show the next pattern and read the needle.
+    const step = plan.steps[run.next];
+    run.shown = run.next++;
+    const what = nameOf(pair(), step.example.input) ?? step.example.name;
+    const What = what[0].toUpperCase() + what.slice(1);
+    const want = step.example.target ? 'YES' : 'NO';
+    input = [...step.example.input];
+    preset = null;
+    model = step.before;
+    clearFlashes();
+    tuneHistory = historyUpTo(plan, run.shown);
+    caption(step.wrong
+      ? `<b class="bad">✗</b> ${What}: needle ${sg(step.needle)} says ${step.said ? 'YES' : 'NO'}, but it should be ${want}.`
+      : `<b class="ok">✓</b> ${What}: needle ${sg(step.needle)} says ${want}. Right, nothing to turn.`);
+    status(`Round ${step.round}: showing ${step.index + 1} of ${setLen}. Mistakes this round so far: ${historyUpTo(plan, run.shown + 1)[step.round - 1]}.`);
+    run.fixing = step.wrong;
+    renderMachine();
+    schedule(step.wrong ? t.look : t.ok);
+  }
+
+  function finish() {
+    if (!run) return;
+    const { plan } = run;
+    clearTimeout(run.timer);
+    run = null;
+    model = plan.final;
+    tuneHistory = [...plan.history];
+    tuned = { pair: pairId, plan };
+    clearFlashes();
+    const p = pair();
+    status(plan.converged
+      ? `<strong>Learned ${p.yesName} vs ${p.noName} in ${plan.rounds} round${plan.rounds === 1 ? '' : 's'}, ${plan.turns} knob turns.</strong> Every practice pattern lands on the right side of 0 now. Your turn: tap the lights and draw anything. The needle updates live.`
+      : `Still making mistakes after ${plan.rounds} rounds, so I stopped.`);
+    caption(`Done. Now draw your own: tap the lights up there and watch the needle. If it gets one wrong, tell it with “Should be YES” or “Should be NO”.`);
+    renderMachine();
+  }
+
+  function startRun() {
+    if (run?.paused) { run.paused = false; renderMachine(); tick(); return; }
+    stopRun(false);
+    const plan = autoTunePlan(pair());
+    model = createNotchBoard();
+    tuneHistory = [];
+    tuned = null;
+    run = { plan, next: 0, shown: -1, fixing: false, timer: 0, paused: false };
+    const top = $('machine').getBoundingClientRect().top;
+    if (top < 0 || top > window.innerHeight * 0.5) $('machine').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    status(`Fresh knobs. Round 1 of however many it takes.`);
+    tick();
+  }
+
+  function pauseRun() {
+    if (!run || run.paused) return;
+    clearTimeout(run.timer);
+    run.paused = true;
+    status('Paused. Hit Resume to carry on.');
+    renderMachine();
+  }
+
+  // ---- wiring: the machine -------------------------------------------------------------
+  ledEls.forEach((el, i) => (el.onclick = () => {
+    stopRun();
+    showPick = false;
+    input[i] = 1 - input[i];
+    preset = null;
+    selected = i;
+    clearFlashes();
+    const what = nameOf(pair(), input);
+    caption(`${what ? `That’s ${what}.` : 'Your drawing.'} Is the verdict right? If not, tell it: “Should be YES” or “Should be NO”.`);
+    renderMachine();
+  }));
+  knobEls.forEach((el, i) => {
+    el.onclick = () => { stopRun(); selected = i; showPick = true; clearFlashes(); caption(`Knob ${i + 1} picked. It only counts when light ${i + 1} is on. Turn it with − and +.`); renderMachine(); };
+    el.onkeydown = (e) => {
+      const d = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      selected = i;
+      turnKnob(d);
+      knobEls[i].focus();
+    };
+  });
+  function turnKnob(d: number) {
+    stopRun();
+    showPick = true;
+    const before = structuredClone(model);
+    model = { ...model, weights: model.weights.map((w, k) => (k === selected ? Math.max(-KNOB_LIMIT, Math.min(KNOB_LIMIT, w + d)) : w)) };
+    flashFrom(before, model);
+    caption(input[selected] ? `Knob ${selected + 1} ${d > 0 ? 'up' : 'down'} a notch. Its light is on, so the needle moved too.` : `Knob ${selected + 1} ${d > 0 ? 'up' : 'down'} a notch. Its light is off, so the needle didn’t budge.`);
+    renderMachine();
+  }
+  function turnBias(d: number) {
+    stopRun();
+    const before = structuredClone(model);
+    model = { ...model, bias: Math.max(-KNOB_LIMIT, Math.min(KNOB_LIMIT, model.bias + d)) };
+    flashFrom(before, model);
+    caption(`Bias ${d > 0 ? 'up' : 'down'} a notch. The bias always counts, whatever’s lit.`);
+    renderMachine();
+  }
+  $('knob-up').onclick = () => turnKnob(1);
+  $('knob-down').onclick = () => turnKnob(-1);
+  $('bias-up').onclick = () => turnBias(1);
+  $('bias-down').onclick = () => turnBias(-1);
+  $('teach-yes').onclick = () => teach(1);
+  $('teach-no').onclick = () => teach(0);
+  $('machine-tools').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-load]');
+    if (!b) return;
+    stopRun();
+    clearFlashes();
+    const p = pair();
+    const kind = b.dataset.load;
+    if (kind === 'yes' || kind === 'no') {
+      preset = { kind, spot: 0 };
+      input = [...p[kind][0]];
+      caption(`That’s ${nameOf(p, input)}. It should be ${kind === 'yes' ? 'YES' : 'NO'}. Is it?`);
+    } else if (kind === 'move' && preset) {
+      const spots = p[preset.kind];
+      preset = { kind: preset.kind, spot: (preset.spot + 1) % spots.length };
+      input = [...spots[preset.spot]];
+      caption(`Moved: ${nameOf(p, input)}.${spots.length === 1 ? ' It only fits in one spot.' : ''}`);
+    } else if (kind === 'clear') {
+      input = new Array(SIZE).fill(0);
+      preset = null;
+      caption('All lights off. Now the needle is just the bias.');
+    } else if (kind === 'fresh') {
+      model = createNotchBoard();
+      tuned = null;
+      tuneHistory = [];
+      caption('Fresh knobs: all at 0, bias one notch below. So it says NO to everything.');
+    }
+    renderMachine();
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-pair]').forEach((b) => (b.onclick = () => {
+    stopRun(false);
+    pairId = b.dataset.pair as PairId;
+    model = createNotchBoard();
+    input = [...pair().yes[0]];
+    preset = { kind: 'yes', spot: 0 };
+    tuned = null;
+    tuneHistory = [];
+    clearFlashes();
+    status('');
+    caption(`Now it’s ${pair().yesName} vs ${pair().noName}. Fresh knobs, so it says NO to everything. Hit Auto-tune, or teach it yourself.`);
+    renderMachine();
+  }));
+  host.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => (b.onclick = () => { speed = b.dataset.speed as Speed; renderMachine(); }));
+  $('auto-go').onclick = startRun;
+  $('auto-pause').onclick = pauseRun;
+  $('auto-stop').onclick = () => { stopRun(); renderMachine(); };
+  $('run-pause').onclick = () => (run?.paused ? startRun() : pauseRun());
+  $('run-stop').onclick = () => { stopRun(); renderMachine(); };
+
+  // ---- chapters 2–4 ------------------------------------------------------------------
   function drawSlide() {
     $('slide-chart').innerHTML = mistakeBars(slideHistory, 'No rounds yet. Hit train.');
     renderScoreLine(svg('line-slide'), dotsFor(slideModel, slide));
     $('spot-strip').innerHTML = L_SPOTS.map((p, k) => {
       const yes = predict(slideModel, p).prediction;
-      return `<div class="${yes ? 'hit' : 'miss'}">${miniGrid(p)}<span>Spot ${k + 1}</span><b>${yes ? '✓ yes' : '✗ no'}</b></div>`;
+      return `<div class="${yes ? 'hit' : 'miss'}">${miniGrid(p)}<span>Spot ${k + 1}</span><b>${yes ? '✓ YES' : '✗ NO'}</b></div>`;
     }).join('');
     const proofModel = proofOverride ?? slideModel;
     const s = (p: number[]) => predict(proofModel, p).sum;
@@ -360,11 +647,11 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
       const sum = s(c.p);
       const says = sum >= 0 ? 1 : 0;
       if (says === c.truth) right++;
-      return `<div class="proof-item ${c.truth ? 'is-yes' : 'is-no'}">${miniGrid(c.p, 'bright', 'big')}<span>${c.label}</span><strong>${f(sum)}</strong><em class="${says === c.truth ? 'ok' : 'bad'}">says ${says ? 'yes' : 'no'} ${says === c.truth ? '✓' : '✗'}</em></div>`;
+      return `<div class="proof-item ${c.truth ? 'is-yes' : 'is-no'}">${miniGrid(c.p, 'bright', 'big')}<span>${c.label}</span><strong>${sg(sum)}</strong><em class="${says === c.truth ? 'ok' : 'bad'}">says ${says ? 'YES' : 'NO'} ${says === c.truth ? '✓' : '✗'}</em></div>`;
     }).join('');
     const yesTotal = s(PROOF.yes[0]) + s(PROOF.yes[1]);
     const noTotal = s(PROOF.no[0]) + s(PROOF.no[1]);
-    $('proof-equation').innerHTML = `${proofOverride ? 'Scrambled knobs' : slideHistory.length ? 'Knobs from chapter 5' : 'Fresh knobs (train chapter 5 first for the fun version)'}: L 1 + L 2 = <b>${f(yesTotal)}</b>, not-L 1 + not-L 2 = <b>${f(noTotal)}</b>. Same number. ${right}/4 right, and 3/4 is the ceiling.`;
+    $('proof-equation').innerHTML = `${proofOverride ? 'Scrambled knobs' : slideHistory.length ? 'Knobs from chapter 2' : 'Fresh knobs (train chapter 2 first for the fun version)'}: needle for L 1 + L 2 = <b>${sg(yesTotal)}</b>, not-L 1 + not-L 2 = <b>${sg(noTotal)}</b>. Same number. ${right}/4 right, and 3/4 is the ceiling.`;
     drawStack();
     stackDraw.refresh();
   }
@@ -377,168 +664,11 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
     $('stack-boards').innerHTML = stack.boards.map((b, k) => `<div class="stack-board">${miniGrid(L_SPOTS[k])}${miniGrid(b.model.weights, 'signed')}<span>Board ${k + 1}</span><small>${b.converged ? `clean in ${b.history.length}` : 'never clean'}</small></div>`).join('');
   }
 
-  function drawAll() {
-    drawBench();
-    $('mistake-chart').innerHTML = mistakeBars(history, 'No rounds yet. Hit train.');
-    if (!history.length) $('training-result').textContent = 'No training yet. All knobs start at zero.';
-    drawSlide();
-    refreshSelects();
-  }
-
-  function setShape(id: ShapeId) {
-    shapeId = id;
-    training = detectionSet(shapeById(id));
-    model = createPerceptron();
-    model.rate = Number($<HTMLSelectElement>('learning-rate').value);
-    history = [];
-    last = null;
-    handBest = 0;
-    trainedBy = 'nobody';
-    $('test-result').textContent = '';
-    input = [...shapeById(id).pixels];
-    target = 1;
-    $<HTMLSelectElement>('pattern').value = id;
-    $<HTMLSelectElement>('target-shape').value = id;
-    describeShapes();
-    cancelTrace();
-    drawAll();
-  }
-
-  function cancelTrace() {
-    phase = 0;
-    host.querySelectorAll('.signal-stage').forEach((e) => e.classList.remove('tracing'));
-    $('trace-step').textContent = 'Show me one learning step';
-    $('trace-caption').textContent = 'Follow this pattern from lights to knob change.';
-  }
-
-  function afterTraining(text: string) {
-    last = null;
-    trainedBy = 'algorithm';
-    cancelTrace();
-    $('training-result').textContent = `${text} Practice set right now: ${correctOn(model, training)}/${training.length}.`;
-    $('test-result').textContent = '';
-    drawAll();
-  }
-
-  // ---- wiring: knobs ---------------------------------------------------------
-  host.querySelectorAll<HTMLElement>('[data-knob]').forEach((face) => {
-    const i = Number(face.dataset.knob);
-    let start: { x: number; y: number; w: number } | null = null;
-    let moved = false;
-    face.onpointerdown = (e) => {
-      start = { x: e.clientX, y: e.clientY, w: model.weights[i] };
-      moved = false;
-      face.setPointerCapture(e.pointerId);
-      face.classList.add('turning');
-    };
-    face.onpointermove = (e) => {
-      if (!start) return;
-      const d = (start.y - e.clientY) + (e.clientX - start.x);
-      if (Math.abs(d) > 3) moved = true;
-      if (moved) setKnob(i, start.w + d * 0.03);
-    };
-    const end = () => {
-      if (start && !moved) { selected = i; drawBench(); }
-      start = null;
-      face.classList.remove('turning');
-    };
-    face.onpointerup = end;
-    face.onpointercancel = end;
-    face.onkeydown = (e) => {
-      const step = e.shiftKey ? 0.5 : 0.1;
-      const d = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? step : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -step : 0;
-      if (d) { e.preventDefault(); setKnob(i, model.weights[i] + d); }
-      else if (e.key === 'Home') { e.preventDefault(); setKnob(i, 0); }
-    };
-    face.onfocus = () => { if (selected !== i) { selected = i; drawBench(); } };
-  });
-  $('knob-fine').oninput = (e) => setKnob(selected, Number((e.target as HTMLInputElement).value));
-  $('bias').oninput = (e) => { model.bias = Number((e.target as HTMLInputElement).value); trainedBy = 'hand'; cancelTrace(); drawBench(); };
-  host.querySelectorAll<HTMLButtonElement>('[data-led]').forEach((el, i) => (el.onclick = () => {
-    input[i] = 1 - input[i];
-    target = isShape(input, shapeById(shapeId));
-    selected = i;
-    $<HTMLSelectElement>('pattern').value = 'custom';
-    cancelTrace();
-    drawBench();
-    refreshSelects();
-  }));
-  $('learning-rate').onchange = (e) => { model.rate = Number((e.target as HTMLSelectElement).value); cancelTrace(); };
-  $('teacher-answer').onchange = (e) => { target = Number((e.target as HTMLSelectElement).value) as 0 | 1; cancelTrace(); drawBench(); };
-  $('pattern').onchange = (e) => {
-    const value = (e.target as HTMLSelectElement).value;
-    if (value === 'custom') return;
-    input = [...shapeById(value as ShapeId).pixels];
-    target = isShape(input, shapeById(shapeId));
-    cancelTrace();
-    drawBench();
-  };
-  $('target-shape').onchange = (e) => setShape((e.target as HTMLSelectElement).value as ShapeId);
-  $('clear-leds').onclick = () => { input.fill(0); target = 0; $<HTMLSelectElement>('pattern').value = 'custom'; cancelTrace(); drawBench(); refreshSelects(); };
-
-  $('trace-step').onclick = () => {
-    const result = predict(model, input);
-    phase++;
-    host.querySelectorAll('.signal-stage').forEach((e) => e.classList.remove('tracing'));
-    if (phase === 1) {
-      $('signal-input').classList.add('tracing');
-      $('trace-caption').textContent = `1. Multiply every light by its knob. Light ${selected + 1} gives ${f(result.contributions[selected])}.`;
-      $('trace-step').textContent = 'Next: add it up';
-    } else if (phase === 2) {
-      $('signal-sum').classList.add('tracing');
-      $('trace-caption').textContent = `2. Add them all plus the bias: ${f(result.sum)}. That’s ${result.sum >= 0 ? 'at or over' : 'under'} 0, so it says ${result.prediction}.`;
-      $('trace-step').textContent = 'Next: check the answer';
-    } else if (phase === 3) {
-      $('trace-caption').textContent = `3. Answer ${target} − guess ${result.prediction} = error ${target - result.prediction}. ${target === result.prediction ? 'No error, so nothing will move.' : 'Every light that was on gets its knob nudged.'}`;
-      $('trace-step').textContent = 'Turn the knobs';
-    } else {
-      last = learn(model, input, target);
-      model = structuredClone(last.after);
-      trainedBy = 'algorithm';
-      phase = 0;
-      drawAll();
-      $('trace-caption').textContent = `4. Done. ${last.error === 0 ? 'Nothing moved.' : `Every lit knob moved ${f(model.rate * last.error)}, and so did the bias.`} The guess up there already uses the new knobs.`;
-      $('trace-step').textContent = 'Show me another step';
-    }
-  };
-  $('reset-perceptron').onclick = () => {
-    model = createPerceptron();
-    $<HTMLSelectElement>('learning-rate').value = '.2';
-    last = null;
-    history = [];
-    trainedBy = 'nobody';
-    $('test-result').textContent = '';
-    cancelTrace();
-    drawAll();
-  };
-
-  // ---- wiring: chapter 3 -----------------------------------------------------
-  $('train-pass').onclick = () => {
-    const r = trainEpoch(model, training);
-    model = r.model;
-    history.push(r.mistakes);
-    afterTraining(`Round ${history.length}: ${r.mistakes} mistake${r.mistakes === 1 ? '' : 's'} fixed along the way.`);
-  };
-  $('train-converge').onclick = () => {
-    const left = MAX_PASSES - history.length;
-    if (history.at(-1) === 0) { afterTraining('Already clean: the last round had zero mistakes.'); return; }
-    if (left <= 0) { afterTraining(`That’s ${MAX_PASSES} rounds, I’m stopping here.`); return; }
-    const r = trainUntilConverged(model, training, left);
-    model = r.model;
-    history.push(...r.history);
-    afterTraining(r.converged ? `Clean round after ${history.length} round${history.length === 1 ? '' : 's'}. Zero mistakes on the practice set.` : `Still making mistakes after ${history.length} rounds. Stopping here.`);
-  };
-  $('test-all').onclick = () => {
-    const s = scoreLinear(model.weights, model.bias, shapeById(shapeId), training);
-    $('test-result').innerHTML = `<strong>${pct(s.balanced)} balanced score</strong> Caught ${s.found}/${s.shapeTotal} near-${shapeName()} patterns and said no to ${n(s.rejected)}/${n(s.otherTotal)} of everything else. On the ${s.seenTotal} it practised: ${s.seenCorrect} right. On the ${n(s.unseenTotal)} it never saw: ${n(s.unseenCorrect)} right. Nailing practice doesn’t mean it nails everything, that gap is the whole game in ML. (Nothing trains during this test.)`;
-  };
-
-  // ---- wiring: chapters 5–7 --------------------------------------------------
   function slideReport(prefix: string) {
     const right = correctOn(slideModel, slide);
     const best = Math.min(...slideHistory);
     const caught = L_SPOTS.filter((p) => predict(slideModel, p).prediction).length;
-    $('slide-result').textContent = `${prefix} Practice: ${right}/${slide.length}. It says yes to ${caught} of the 6 L’s. ${slideHistory.length >= MAX_PASSES ? `Best round ever: ${best} mistakes. It never gets a clean one, and it’s not because I stopped early. It can’t. Chapter 6 shows why.` : ''}`;
+    $('slide-result').textContent = `${prefix} Practice: ${right}/${slide.length}. It says YES to ${caught} of the 6 L’s. ${slideHistory.length >= MAX_PASSES ? `Best round ever: ${best} mistakes. It never gets a clean one, and it’s not because I stopped early. It can’t. Chapter 3 shows why.` : ''}`;
     proofOverride = null;
     drawSlide();
   }
@@ -557,7 +687,7 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
     slideReport(r.converged ? `Clean after ${slideHistory.length} rounds?! That shouldn’t happen, tell me.` : `${slideHistory.length} rounds, and the last one still had ${r.history.at(-1)} mistakes.`);
   };
   $('slide-reset').onclick = () => {
-    slideModel = createPerceptron();
+    slideModel = createNotchBoard();
     slideHistory = [];
     proofOverride = null;
     $('slide-result').textContent = 'Fresh knobs. Back to zero.';
@@ -566,32 +696,39 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
   let scrambles = 0;
   $('proof-scramble').onclick = () => {
     const rng = makeRng(1000 + ++scrambles);
-    proofOverride = { weights: Array.from({ length: SIZE }, () => Math.round((rng() * 4 - 2) * 10) / 10), bias: Math.round((rng() * 4 - 2) * 10) / 10, rate: 0.2 };
+    proofOverride = { weights: Array.from({ length: SIZE }, () => Math.round(rng() * 8 - 4)), bias: Math.round(rng() * 8 - 4), rate: 1 };
     drawSlide();
   };
   $('proof-back').onclick = () => { proofOverride = null; drawSlide(); };
   $('stack-train').onclick = () => {
-    stack = trainStack(slide);
+    stack = trainStack(slide, MAX_PASSES, createNotchBoard);
     const six = scoreDecisions(stackDecisions(stack), anyLTruthAll(), slide);
-    const oneModel = slideHistory.length ? slideModel : trainUntilConverged(createPerceptron(), slide, MAX_PASSES).model;
+    const oneModel = slideHistory.length ? slideModel : trainUntilConverged(createNotchBoard(), slide, MAX_PASSES).model;
     const one = scoreDecisions(linearDecisions(oneModel.weights, oneModel.bias), anyLTruthAll(), slide);
     const practice = slide.filter((e) => (stackVotes(stack!, e.input).some(Boolean) ? 1 : 0) === e.target).length;
-    $('stack-result').innerHTML = `<strong>${practice}/${slide.length} on practice</strong> Every board got clean (in ${stack.boards.map((b) => b.history.length).join(', ')} rounds). The lone board${slideHistory.length ? '' : ' (trained 50 rounds)'} gets ${one.seenCorrect}/${slide.length}. On all ${n(PATTERN_COUNT)} patterns: six boards ${pct(six.balanced)} balanced, one board ${pct(one.balanced)}. Six boards catch ${six.found}/6 L’s and cry wolf on ${n(six.otherTotal - six.rejected)} patterns; one board catches ${one.found}/6 and cries wolf on ${n(one.otherTotal - one.rejected)}.`;
+    $('stack-result').innerHTML = `<strong>${practice}/${slide.length} on practice</strong> Every board got clean (in ${stack.boards.map((b) => b.history.length).join(', ')} rounds). The lone board${slideHistory.length ? '' : ' (trained 50 rounds)'} gets ${one.seenCorrect}/${slide.length}. On all ${n(PATTERN_COUNT)} possible patterns: six boards get ${pct(six.balanced)} right (averaged over L’s and not-L’s), one board ${pct(one.balanced)}. Six boards catch ${six.found}/6 L’s and cry wolf on ${n(six.otherTotal - six.rejected)} patterns; one board catches ${one.found}/6 and cries wolf on ${n(one.otherTotal - one.rejected)}.`;
     drawSlide();
   };
 
-  describeShapes();
-  drawAll();
+  caption('Draw a pattern, then tell it what it should say. If it’s wrong, the lit knobs turn one notch. Or hit Auto-tune below and let it do the whole thing.');
+  renderMachine();
+  drawSlide();
+  cnnDraw.refresh();
+
   Object.assign(window, {
     perceptronLab: {
-      snapshot: () => ({
-        shape: shapeId, model: structuredClone(model), input: [...input], target, phase, rounds: history.length, history: [...history],
-        last: structuredClone(last), prediction: predict(model, input), drawing: drawTest.pattern(), handBest, trainedBy,
-        slide: { rounds: slideHistory.length, history: [...slideHistory], model: structuredClone(slideModel), practiceRight: correctOn(slideModel, slide), practiceTotal: slide.length },
-        stack: stack && { rounds: stack.boards.map((b) => b.history.length), converged: stack.boards.every((b) => b.converged) },
-      }),
+      snapshot: () => {
+        const r = predict(model, input);
+        return {
+          pair: pairId, model: structuredClone(model), input: [...input], needle: r.sum, verdict: r.prediction ? 'YES' : 'NO', speed,
+          run: run && { next: run.next, total: run.plan.steps.length, paused: run.paused, round: run.plan.steps[Math.max(0, run.shown)].round },
+          tuned: tuned && { pair: tuned.pair, rounds: tuned.plan.rounds, turns: tuned.plan.turns, mistakes: tuned.plan.mistakes, converged: tuned.plan.converged },
+          practiceRight: correctOn(model, pairSet(pair())), practiceTotal: pairSet(pair()).length,
+          slide: { rounds: slideHistory.length, history: [...slideHistory], practiceRight: correctOn(slideModel, slide), practiceTotal: slide.length },
+          stack: stack && { rounds: stack.boards.map((b) => b.history.length), converged: stack.boards.every((b) => b.converged) },
+        };
+      },
     },
   });
-  return { shapeId: () => shapeId, model: () => model };
+  return { shapeId: () => pair().shapeId, model: () => model };
 }
-

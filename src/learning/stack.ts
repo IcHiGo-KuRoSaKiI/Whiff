@@ -5,7 +5,7 @@
  * practice set, relabelled); a real multi-layer network would have to
  * discover that split by itself, with backprop.
  */
-import { createPerceptron, predict, trainUntilConverged, type ConvergeResult, type Example } from './perceptron';
+import { createPerceptron, predict, trainUntilConverged, type ConvergeResult, type Example, type Perceptron } from './perceptron';
 import { L_SPOTS, PATTERN_COUNT, key, linearDecisions } from './shapes';
 
 export interface Stack {
@@ -18,8 +18,8 @@ export function boardSet(examples: Example[], spot: number[]): Example[] {
   return examples.map((e) => ({ ...e, target: key(e.input) === k ? 1 : 0 }));
 }
 
-export function trainStack(examples: Example[], maxPasses = 50): Stack {
-  return { boards: L_SPOTS.map((spot) => trainUntilConverged(createPerceptron(), boardSet(examples, spot), maxPasses)) };
+export function trainStack(examples: Example[], maxPasses = 50, fresh: () => Perceptron = createPerceptron): Stack {
+  return { boards: L_SPOTS.map((spot) => trainUntilConverged(fresh(), boardSet(examples, spot), maxPasses)) };
 }
 
 /** Which boards fire for this pattern; the stack says yes if any does. */

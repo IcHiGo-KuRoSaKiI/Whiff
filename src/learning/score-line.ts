@@ -26,7 +26,8 @@ export function renderScoreLine(svg: SVGSVGElement, dots: Dot[], marker: number 
   if (!lastDrawn.has(svg)) resizer?.observe(svg);
   lastDrawn.set(svg, { W, dots, marker });
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  const reach = Math.max(1, ...dots.map((d) => Math.abs(d.sum)), marker === null ? 0 : Math.abs(marker)) * 1.08;
+  // Whole-number ends, so notch boards read as plain integers.
+  const reach = Math.ceil(Math.max(1, ...dots.map((d) => Math.abs(d.sum)), marker === null ? 0 : Math.abs(marker)) * 1.08);
   const x = (v: number) => W / 2 + (v / reach) * (W / 2 - PAD);
 
   // Stack dots that land in the same few pixels so every one stays visible.
@@ -47,15 +48,15 @@ export function renderScoreLine(svg: SVGSVGElement, dots: Dot[], marker: number 
     <rect x="${zero}" y="8" width="${W - PAD - zero}" height="${H - 30}" class="yes-zone"/>
     <line x1="${PAD}" x2="${W - PAD}" y1="${AXIS}" y2="${AXIS}" class="axis"/>
     <line x1="${zero}" x2="${zero}" y1="8" y2="${H - 22}" class="threshold"/>
-    <text x="${zero + 6}" y="20" class="side">says yes →</text>
-    <text x="${zero - 6}" y="20" text-anchor="end" class="side">← says no</text>
+    <text x="${zero + 6}" y="20" class="side">says YES →</text>
+    <text x="${zero - 6}" y="20" text-anchor="end" class="side">← says NO</text>
     <text x="${zero}" y="${H - 8}" text-anchor="middle">0</text>
-    <text x="${PAD}" y="${H - 8}">${(-reach).toFixed(1)}</text>
-    <text x="${W - PAD}" y="${H - 8}" text-anchor="end">+${reach.toFixed(1)}</text>
+    <text x="${PAD}" y="${H - 8}">−${reach}</text>
+    <text x="${W - PAD}" y="${H - 8}" text-anchor="end">+${reach}</text>
     ${placed.map((p) => `<circle cx="${p.cx}" cy="${p.truth ? AXIS - 6 - p.n * step : AXIS + 6 + p.n * step}" r="3.3" class="${p.truth ? 'is-yes' : 'is-no'}${wrong(p) ? ' wrong' : ''}"/>`).join('')}
-    ${marker === null ? '' : `<g class="marker" transform="translate(${x(marker)},${AXIS})"><line y1="${TOP - AXIS - 2}" y2="-8"/><path d="M0 -8 L7 0 L0 8 L-7 0Z"/><text y="${TOP - AXIS - 6}" text-anchor="${x(marker) > W - 90 ? 'end' : x(marker) < 90 ? 'start' : 'middle'}">your drawing</text></g>`}`;
+    ${marker === null ? '' : `<g class="marker" transform="translate(${x(marker)},${AXIS})"><line y1="${TOP - AXIS - 2}" y2="-8"/><path d="M0 -8 L7 0 L0 8 L-7 0Z"/><text y="${TOP - AXIS - 6}" text-anchor="${x(marker) > W - 90 ? 'end' : x(marker) < 90 ? 'start' : 'middle'}">the lights now</text></g>`}`;
   const mistakes = dots.filter(wrong).length;
   svg.setAttribute('aria-label', `${dots.length} patterns on a line by score; ${mistakes} on the wrong side of zero.`);
 }
 
-export const scoreLineKey = `<div class="line-key"><span><i class="k-yes"></i>answer is yes</span><span><i class="k-no"></i>answer is no</span><span><i class="k-wrong"></i>ring = on the wrong side, a mistake</span></div>`;
+export const scoreLineKey = `<div class="line-key"><span><i class="k-yes"></i>should be YES</span><span><i class="k-no"></i>should be NO</span><span><i class="k-wrong"></i>ring = on the wrong side, a mistake</span></div>`;
