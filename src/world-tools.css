@@ -43,3 +43,12 @@ body.no-scroll{overflow:hidden}.toast{z-index:60}
   .fs-transport{padding:8px 10px;gap:8px}.fs-speed button{min-width:52px;min-height:44px}
   .undo-chip{top:52px}
 }
+/* Smart object labels */
+.world-item-label{transition:opacity .25s}.world-item-label.faded{opacity:0}
+.world-item-label.compact{min-width:26px;min-height:26px;width:26px;height:26px;padding:0;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:600;background:#f3e3bd;border-color:#d8bd7c;color:#6b4f14;transform:translate(-50%,-60%)}
+.world-item-label.compact.scent-b{background:#d9e8f0;border-color:#8fb5c9;color:#244d63}
+.world-item-label.compact::after{content:'';position:absolute;inset:-9px;border-radius:50%}
+.labels-toggle{white-space:nowrap}
+@media(max-width:600px){.fly-label{font-size:9px;padding:2px 6px 2px 4px;gap:3px}.fly-label::before{width:6px;height:6px}.camera-controls #labels-toggle{font-size:9px;padding:8px 7px}}
+.camera-controls button,.field-toggle{white-space:nowrap}
+@media(max-width:600px){.camera-controls #overview{font-size:0;gap:0}}

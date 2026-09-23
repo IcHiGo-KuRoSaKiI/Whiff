@@ -28,7 +28,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
       <div class="world-top"><div class="world-status"><span class="status-dot"></span><strong id="run-state">Exploring</strong><span class="time-code" id="time">00:00</span><span class="meal-count" id="meals">0 bites</span></div><span class="world-caption">THE ROOM · 32 × 32 × 8</span><button class="icon-button light" id="full-world" aria-label="Expand arena">${icon('scan')}</button></div>
       <div class="world" id="world"><div class="feeding-label" hidden></div><div class="world-failure" hidden id="webgl-failure">This browser could not start WebGL.<br>Try a browser with hardware acceleration enabled. The learning controls still work.</div></div>
       <div class="fs-transport" role="group" aria-label="Simulation speed"><button class="fs-play" id="fs-play" aria-pressed="false"></button><span class="fs-label">Speed</span><div class="fs-speed"><button data-fs-speed="1" class="active" aria-pressed="true">1×</button><button data-fs-speed="2" aria-pressed="false">2×</button><button data-fs-speed="5" aria-pressed="false">5×</button></div></div>
-      <div class="world-controls"><div class="camera-controls" role="group" aria-label="Camera"><button class="active" id="overview">${icon('orbit')} Overview</button><button id="follow">${icon('crosshair')} Follow fly</button><button id="top-view" aria-label="Top view">${icon('grid-2x2')} Top view</button></div><button class="field-toggle" id="plumes" aria-pressed="false">${icon('eye')} Reveal scent</button></div>
+      <div class="world-controls"><div class="camera-controls" role="group" aria-label="Camera"><button class="active" id="overview" aria-label="Overview">${icon('orbit')} Overview</button><button id="follow">${icon('crosshair')} Follow fly</button><button id="top-view" aria-label="Top view">${icon('grid-2x2')} Top view</button><button id="labels-toggle" class="labels-toggle" aria-label="Labels"></button></div><button class="field-toggle" id="plumes" aria-pressed="false">${icon('eye')} Reveal scent</button></div>
       <div class="world-bottom"><span id="world-hint">Drag to orbit · tap a fly to look inside</span><span id="observer-label">Every food smells. Flies can't see it, only smell it.</span></div>
       <div class="arena-caption"><span>${icon('wind')} <strong>No map, no script.</strong> Smell, a blurry sense of who's nearby, and touch.</span><label class="trace-label"><input type="checkbox" id="trace" checked> Show trail</label></div>
       <div class="fly-roster" role="group" aria-label="Flies"><div class="roster-list" id="roster"></div><div class="roster-actions"><button id="add-fly">+ Add a fly</button><button id="remove-fly">Remove selected</button></div></div>
@@ -134,7 +134,15 @@ document.querySelectorAll<HTMLButtonElement>('[data-fs-speed]').forEach(b=>b.onc
 $('reset-position').onclick=()=>{lab.resetPosition();world?.clearTrail();notify('Everyone back to their start spot. Memories kept.');};
 $('learning').onchange=e=>{const enabled=(e.target as HTMLInputElement).checked;lab.setLearning(enabled);const label=document.querySelector('.learning-toggle')!;label.lastChild!.textContent=enabled?' Learning on':' Learning frozen';notify(enabled?'Learning resumed. New rewards can change scent values.':'Memory frozen. The fly can still sense and move.');update(lab.snapshot());};
 $('trace').onchange=e=>world?.setTrace((e.target as HTMLInputElement).checked);
-function cameraMode(mode:string){document.querySelectorAll('.camera-controls button').forEach(b=>b.classList.toggle('active',b.id===mode));}
+function cameraMode(mode:string){for(const id of ['overview','follow','top-view'])$(id).classList.toggle('active',id===mode);}
+// Labels: remembered per browser; phones default to names only so objects don't bury the room.
+type LabelMode='names'|'all'|'off';
+const LABEL_NAMES:Record<LabelMode,string>=innerWidth<600?{names:'Names',all:'All',off:'Off'}:{names:'Names',all:'All labels',off:'Labels off'};
+let labelMode:LabelMode=innerWidth>=900?'all':'names';
+try{const saved=localStorage.getItem('whiff.labels');if(saved==='names'||saved==='all'||saved==='off')labelMode=saved;}catch{}
+function applyLabels(){world?.setLabelMode(labelMode);$('labels-toggle').textContent=LABEL_NAMES[labelMode];$('labels-toggle').setAttribute('aria-label',`Labels: ${LABEL_NAMES[labelMode]}. Tap to change.`);}
+$('labels-toggle').onclick=()=>{labelMode=labelMode==='names'?'all':labelMode==='all'?'off':'names';try{localStorage.setItem('whiff.labels',labelMode);}catch{}applyLabels();notify(labelMode==='names'?'Fly names, plus bites left on each dish. Tap or get close for more.':labelMode==='all'?'Every label on.':'Labels off. Only what you select.');};
+applyLabels();
 $('overview').onclick=()=>{world?.overview();cameraMode('overview');};
 $('follow').onclick=()=>{world?.follow();cameraMode('follow');};
 $('top-view').onclick=()=>{world?.topView();cameraMode('top-view');};
@@ -180,7 +188,7 @@ $('info-dialog').addEventListener('click',e=>{if(e.target===$('info-dialog'))$<H
 // Read-only inspection hook for browser verification; no hidden policy inputs.
 Object.assign(window,{flyLab:{tier,snapshot:()=>lab.snapshot(),evaluate:()=>lab.evaluate(),addFly:()=>{const id=lab.addFly();update(lab.snapshot());return id;},
   // Verification only: cost of n simulation steps (brains + physics, no rendering), in ms.
-  bench:(n=60)=>{const t=performance.now();for(let i=0;i<n;i++)lab.advance(1/60);return performance.now()-t;},drawCalls:()=>world?.drawCalls()??0}});
+  addItem:(k:WorldItemKind,x:number,z:number)=>{const id=lab.addItem(k,x,z);update(lab.snapshot());return id;},bench:(n=60)=>{const t=performance.now();for(let i=0;i<n;i++)lab.advance(1/60);return performance.now()-t;},drawCalls:()=>world?.drawCalls()??0}});
 
 const itemNames:Record<WorldItemKind,string>={'food-a':'Food A','food-b':'Food B','scent-a':'Scent A','scent-b':'Scent B',rock:'Rock'};
 // Keep the tools beside the scene, including in the stacked phone layout.

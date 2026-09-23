@@ -72,6 +72,9 @@ export class FlyWorld {
   private showPlumes = false;
   private selectedItem: string | null = null;
   private selectionRing = new THREE.Mesh(new THREE.RingGeometry(.84, .92, 48), new THREE.MeshBasicMaterial({ color: 0x426437, side: THREE.DoubleSide, depthWrite: false }));
+  /** names = fly names + compact dish counts (+ selected/hovered/close-up object labels); all = everything; off = selected only. */
+  private labelMode: 'names' | 'all' | 'off' = 'all';
+  private hoveredItem: string | null = null;
   private terrainKey = '';
   private terrainMeshes: THREE.Mesh[] = [];
   private blocks: TerrainBlock[] = [];
@@ -160,7 +163,8 @@ export class FlyWorld {
       if (pointers.size === 1) { startX = e.clientX; startY = e.clientY; moved = false; this.maybeStartDrag(e); }
       else { moved = true; this.cancelDrag(); }
     }, { capture: true });
-    this.renderer.domElement.addEventListener('pointermove', e => { if (pointers.size && Math.hypot(e.clientX - startX, e.clientY - startY) > 9) moved = true; this.dragMove(e); });
+    this.renderer.domElement.addEventListener('pointermove', e => { if (pointers.size && Math.hypot(e.clientX - startX, e.clientY - startY) > 9) moved = true; this.dragMove(e); if (e.pointerType === 'mouse' && !pointers.size) this.hover(e); });
+    this.renderer.domElement.addEventListener('pointerleave', () => { this.hoveredItem = null; });
     this.renderer.domElement.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); moved = true; this.cancelDrag(); });
     this.renderer.domElement.addEventListener('pointerup', e => {
       const tap = pointers.size === 1 && !moved && e.button === 0; pointers.delete(e.pointerId);
@@ -257,6 +261,24 @@ export class FlyWorld {
     return { id: view.id, group, body, legs, wings, proboscis, head, antennae, shadow, heightLine, ring, label };
   }
 
+  /** Fly names stay readable: when two overlap on screen, lift the lower-priority one above the other. */
+  private spreadFlyNames() {
+    const boxes: { el: HTMLElement; x: number; y: number; w: number; sel: boolean }[] = [];
+    this.rigs.forEach(r => { if (r.label.hidden) return; boxes.push({ el: r.label, x: parseFloat(r.label.style.left), y: parseFloat(r.label.style.top), w: r.label.offsetWidth || 50, sel: r.label.classList.contains('selected') }); });
+    boxes.sort((a, b) => Number(b.sel) - Number(a.sel) || b.y - a.y);
+    const H = phone ? 17 : 20;
+    for (let i = 0; i < boxes.length; i++) {
+      for (let pass = 0; pass < 4; pass++) {
+        let moved = false;
+        for (let j = 0; j < i; j++) {
+          const a = boxes[i], b = boxes[j];
+          if (Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < H) { a.y = b.y - H; moved = true; }
+        }
+        if (!moved) break;
+      }
+      boxes[i].el.style.top = `${boxes[i].y}px`;
+    }
+  }
   private disposeRig(rig: FlyRig) {
     for (const o of [rig.group, rig.shadow, rig.heightLine, rig.ring]) this.scene.remove(o);
     rig.label.remove();
@@ -296,6 +318,7 @@ export class FlyWorld {
       if (!rig) { rig = this.createFly(f); this.rigs.set(f.id, rig); }
       this.pose(rig, f, s, realTime);
     }
+    this.spreadFlyNames();
     this.dishes.forEach((dish, i) => { const source = s.sources[i]; dish.visible = !!source; this.plumes[i].visible = this.showPlumes && !!source; if (!source) return; dish.position.set(source.x, .10, source.z); this.plumes[i].position.x = source.x; this.plumes[i].position.z = source.z; this.foodMeshes[i].forEach((food, j) => food.visible = j < (source.foodPortions ?? 6)); });
     this.markMeshes.forEach((mesh, i) => {
       const mark = s.marks[i]; mesh.visible = this.showPlumes && !!mark;
@@ -365,12 +388,23 @@ export class FlyWorld {
     rig.ring.visible = selected; rig.ring.position.set(f.x, floor + .075, f.z);
     const p = this.project(f.x, f.y + 1.15, f.z);
     rig.label.style.left = `${p.left}px`; rig.label.style.top = `${p.top}px`; rig.label.hidden = !p.visible;
-    rig.label.classList.toggle('selected', selected); rig.label.classList.toggle('compact', phone && !selected); rig.label.setAttribute('aria-pressed', String(selected));
+    rig.label.classList.toggle('selected', selected); rig.label.hidden = !p.visible || (this.labelMode === 'off' && !selected); rig.label.setAttribute('aria-pressed', String(selected));
     rig.label.setAttribute('aria-label', `${f.name}${selected ? ', selected' : ''}. ${f.airborne ? 'Flying' : 'Walking'}, ${f.meals} bites.`);
     void realTime;
   }
 
   drawCalls() { return this.renderer.info.render.calls; }
+  setLabelMode(mode: 'names' | 'all' | 'off') { this.labelMode = mode; }
+  private hover(e: PointerEvent) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    let best: string | null = null, bestD = 30;
+    for (const it of this.snapshot?.items ?? []) {
+      const p = new THREE.Vector3(it.x, this.g(it.x, it.z) + .4, it.z).project(this.camera);
+      const d = Math.hypot(rect.left + (p.x * .5 + .5) * rect.width - e.clientX, rect.top + (-p.y * .5 + .5) * rect.height - e.clientY);
+      if (d < bestD) { bestD = d; best = it.uid; }
+    }
+    this.hoveredItem = best;
+  }
   private g(x: number, z: number) { return this.blocks.length ? groundAt(this.blocks, x, z) : 0; }
 
   /** Mesas (flat tops you can land on) and ridges (walls). Rebuilt only when the terrain changes. */
@@ -492,8 +526,20 @@ export class FlyWorld {
       const ix = dragged ? this.drag!.x : item.x, iz = dragged ? this.drag!.z : item.z;
       view.group.position.set(ix, this.g(ix, iz) + (dragged ? .25 : 0), iz); view.food.forEach((mesh, i) => mesh.visible = i < item.foodPortions);
       const pos = this.project(ix, this.g(ix, iz) + (dragged ? 1.2 : .95), iz); view.label.style.left = `${pos.left}px`; view.label.style.top = `${pos.top}px`;
-      view.label.hidden = !pos.visible; view.label.classList.toggle('selected', item.uid === this.selectedItem); view.label.setAttribute('aria-pressed', String(item.uid === this.selectedItem));
-      view.label.textContent = item.kind === 'rock' ? 'Rock' : `${item.kind.startsWith('food') ? 'Food' : 'Smell'} ${item.kind.endsWith('a') ? 'A' : 'B'}${item.kind.startsWith('food') ? ` · ${item.foodPortions}` : ''}`;
+      // Smart labels: full text only when it helps (selected, dragged, hovered, close up, or "All").
+      const sel = item.uid === this.selectedItem, food = item.kind.startsWith('food');
+      const close = this.camera.position.distanceTo(new THREE.Vector3(ix, 0, iz)) < 13;
+      const full = sel || dragged || item.uid === this.hoveredItem || this.labelMode === 'all' || (this.labelMode === 'names' && close);
+      const compact = !full && this.labelMode === 'names' && food;
+      view.label.hidden = !pos.visible || (!full && !compact);
+      view.label.classList.toggle('compact', compact); view.label.classList.toggle('faded', !full && !compact);
+      view.label.classList.toggle('scent-b', item.kind.endsWith('b'));
+      view.label.classList.toggle('selected', sel); view.label.setAttribute('aria-pressed', String(sel));
+      const text = item.kind === 'rock' ? 'Rock' : `${food ? 'Food' : 'Smell'} ${item.kind.endsWith('a') ? 'A' : 'B'}${food ? ` · ${item.foodPortions}` : ''}`;
+      // Compact = just the bites left, coloured by smell (A amber, B blue).
+      const shown = view.label.classList.contains('compact') ? String(item.foodPortions) : text;
+      if (view.label.textContent !== shown) view.label.textContent = shown;
+      view.label.setAttribute('aria-label', text);
       // Kind can change in place (A ⇄ B): recolour the smell cloud to match.
       if (view.plume) (view.plume.material as THREE.ShaderMaterial).uniforms.uColor.value.set(item.kind.endsWith('a') ? '#f0cb78' : '#83b5d4');
     }
