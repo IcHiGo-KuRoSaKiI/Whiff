@@ -13,7 +13,7 @@ export class BrainInspector {
     const show=(e:PointerEvent)=>{
       const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*320,y=(e.clientY-r.top)/r.height*230;
       const z=this.zones.find(z=>x>=z.x&&x<=z.x+z.w&&y>=z.y&&y<=z.y+z.h);
-      detail.textContent=z?z.text():'Hover or tap a part of the circuit to see what it is.';
+      detail.textContent=z?z.text():'Point to or tap any part of the circuit to see what it is.';
     };
     canvas.addEventListener('pointermove',show);canvas.addEventListener('pointerdown',show);
   }
@@ -51,7 +51,7 @@ export class BrainInspector {
       const x=92+(i%7)*6,y=20+Math.floor(i/7)*5.9,v=Math.min(1,circuit.pn[i]);
       c.fillStyle=v>.01?colors.green:'#d7ddcf';c.globalAlpha=v>.01?.35+.65*v:1;c.fillRect(x,y,4.6,4.6);c.globalAlpha=1;
     }
-    this.zones.push({x:90,y:18,w:44,h:122,text:()=>`${Array.from(circuit.pn).filter(v=>v>.01).length} of 139 projection neurons active. They carry each receptor type up to the mushroom body.`});
+    this.zones.push({x:90,y:18,w:44,h:122,text:()=>`${Array.from(circuit.pn).filter(v=>v>.01).length} of 139 projection neurons (the relay cells) active. They carry each smell channel to the mushroom body, the smell-learning center.`});
     // Kenyon cells, 52 across.
     let active=0;
     c.fillStyle='#e1e6d8';c.fillRect(146,20,104,102);
@@ -60,7 +60,7 @@ export class BrainInspector {
       c.fillStyle=colors.kc;c.globalAlpha=.45+.55*Math.min(1,v*3);c.fillRect(146+(k%52)*2,20+Math.floor(k/52)*2,2,2);
     }
     c.globalAlpha=1;c.fillStyle=colors.ink;c.fillText(`${(active/circuit.kc.length*100).toFixed(1)}% firing`,146,134);
-    this.zones.push({x:144,y:18,w:108,h:120,text:()=>`${active} of ${kcLabel} Kenyon cells firing. Each smell lights a small, sparse set; the single APL neuron keeps it that way. Learning lives in their synapses onto the output neurons.`});
+    this.zones.push({x:144,y:18,w:108,h:120,text:()=>`${active} of ${kcLabel} Kenyon cells (the memory cells) firing. Each smell lights a small, sparse set; the single APL neuron keeps it that way. Learning lives in their synapses (connections) onto the output neurons.`});
     // 48 output neurons: approach (PPL1-taught) vs avoid (PAM-taught).
     const peak=Math.max(1e-6,...circuit.mbon);
     let ai=0,vi=0;
@@ -70,7 +70,7 @@ export class BrainInspector {
       c.beginPath();c.arc(x,y,1.6+v*2.4,0,Math.PI*2);c.fillStyle=col;c.globalAlpha=.25+.75*v;c.fill();c.globalAlpha=1;
     }
     c.fillStyle=colors.approach;c.fillText('go',262,128);c.fillStyle=colors.avoid;c.fillText('avoid',292,128);
-    this.zones.push({x:256,y:18,w:62,h:116,text:()=>`Output neurons. Green ones push toward a smell, red ones push away. Which is which comes from the real wiring: PPL1 dopamine teaches the green ones, PAM teaches the red ones.`});
+    this.zones.push({x:256,y:18,w:62,h:116,text:()=>`MBONs are the output neurons, the circuit's verdict. Green ones push toward a smell; red ones push away. Which is which comes from the real wiring: PPL1 dopamine teaches the green ones, and PAM teaches the red ones.`});
     // Value and movement network output.
     c.strokeStyle='#dce2d2';c.beginPath();c.moveTo(4,146);c.lineTo(316,146);c.stroke();
     c.fillStyle=colors.ink;c.fillText('LEARNED VALUE · L / R',4,160);c.fillText('MOVEMENT NETWORK (artificial)',160,160);
@@ -78,7 +78,7 @@ export class BrainInspector {
       const y=168+i*14;c.fillStyle='#e3e8da';c.fillRect(4,y,140,8);c.fillStyle='#b9c2ae';c.fillRect(73,y-1,1,10);
       const wv=Math.max(-1,Math.min(1,v))*70;c.fillStyle=v>=0?colors.approach:colors.avoid;c.fillRect(wv>=0?74:74+wv,y,Math.abs(wv),8);
     });
-    this.zones.push({x:0,y:150,w:150,h:50,text:()=>`What the smell here means to this fly, per antenna: ${s.brain.outputs.map(v=>v.toFixed(2)).join(' / ')}. 0 = means nothing yet.`});
+    this.zones.push({x:0,y:150,w:150,h:50,text:()=>`What this smell means to my fly, left / right: ${s.brain.outputs.map(v=>v.toFixed(2)).join(' / ')}. 0 means it has learned nothing yet.`});
     const motor=s.brain.motor,names=['turn','thrust','climb','fly','lunge'];
     names.forEach((n,i)=>{
       const y=164+i*12,v=i===1?motor[i]*2-1:motor[i];
@@ -113,5 +113,5 @@ export function drawHistory(canvas:HTMLCanvasElement,s:Snapshot){
   for(const key of ['a','b'] as const){c.strokeStyle=colors[key];c.lineWidth=2;c.beginPath();data.forEach((p,i)=>{
     const x=left+i/Math.max(20,data.length-1)*(right-left),y=top+(1-Math.max(-1,Math.min(1,p[key])))/2*(bottom-top);if(i===0)c.moveTo(x,y);else c.lineTo(x,y);
   });c.stroke();}
-  c.fillStyle='#6a7565';c.fillText(s.history.length>119?'Recent trials':'0',left,115);c.textAlign='right';c.fillText(`${s.trial} trials`,right,115);
+  c.fillStyle='#6a7565';c.fillText(s.history.length>119?'Recent trials':'Trial 0',left,115);c.textAlign='right';c.fillText(`${s.trial} trials`,right,115);
 }
