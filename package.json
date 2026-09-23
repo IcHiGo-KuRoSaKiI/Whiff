@@ -12,7 +12,6 @@
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.0",
     "@fontsource/dm-sans": "^5.3.0",
-    "@fontsource/instrument-serif": "^5.3.0",
     "lucide": "^0.468.0",
     "three": "^0.180.0"
   },

@@ -122,6 +122,33 @@ test('rock physically blocks fly movement (collision), not sensing or steering',
   assert.ok(minDistToRock >= 1.0 - 1e-6, `fly penetrated rock, min dist ${minDistToRock}`);
 });
 
+test('dense rock placement: two adjacent rocks at minimum legal separation never let the fly penetrate either one', () => {
+  // Two rocks at exactly ITEM_MIN_SEPARATION (1.5) apart are each a legal,
+  // non-overlapping placement, but 1.5 < 2 * ROCK_BLOCK_DISTANCE (2.0), so
+  // their blocking radii (1.0 each) overlap in a lens-shaped region. A
+  // single, non-iterated collision pass resolves whichever rock is checked
+  // last and can leave the fly penetrating the other: pushing the fly out
+  // of rock A's radius can land it inside rock B's radius, which was
+  // already checked earlier in the same pass and not re-verified.
+  const lab = createLab(1);
+  lab.moveSource('A', 999, 999);
+  lab.moveSource('B', 999, 999);
+  const { fly } = lab.snapshot();
+  const baseZ = fly.z + 2;
+  const rockAUid = lab.addItem('rock', fly.x - 0.75, baseZ);
+  const rockBUid = lab.addItem('rock', fly.x + 0.75, baseZ);
+  assert.ok(rockAUid && rockBUid, 'both rocks should be a legal, non-overlapping placement');
+
+  for (let i = 0; i < 2000; i++) {
+    const snap = lab.step(0.02);
+    for (const it of snap.items) {
+      if (it.kind !== 'rock') continue;
+      const d = Math.hypot(snap.fly.x - it.x, snap.fly.z - it.z);
+      assert.ok(d >= 1.0 - 1e-6, `fly penetrated rock ${it.uid} at tick ${i}, dist ${d}`);
+    }
+  }
+});
+
 test('addItem enforces the 16-item cap deterministically', () => {
   const lab = createLab(8);
   const placed: (string | null)[] = [];
@@ -406,4 +433,24 @@ test('restoreItem generates future addItem uids that avoid the restored numeric 
   assert.notEqual(nextUid, 'item-50', 'a fresh addItem uid must never collide with a restored numeric uid');
   const ids = lab.snapshot().items.map((it) => it.uid);
   assert.equal(new Set(ids).size, ids.length, 'all uids must remain unique');
+});
+
+test('restoreItem rejects a uid whose numeric suffix exceeds safe-integer range instead of poisoning future uids', () => {
+  // UID_FORMAT's \d* accepts digit strings of any length. A uid this large
+  // can still match the "item-<positive integer>" shape by regex alone,
+  // but Number(...) on it loses precision (e.g. becomes 1e32), which
+  // previously still passed Number.isInteger and got written into
+  // nextItemUid, causing later addItem() calls to mint malformed uids like
+  // "item-1e+32" that no longer match UID_FORMAT at all.
+  const lab = createLab(25);
+  const hugeUid = `item-${'9'.repeat(40)}`;
+  const result = lab.restoreItem({ uid: hugeUid, kind: 'rock', x: -7, z: -7, foodPortions: 0 });
+  assert.equal(result, null, 'a uid past safe-integer range must be refused');
+  assert.deepEqual(lab.snapshot().items, [], 'a rejected restore must not add the item');
+
+  // Engine must remain healthy: a normal addItem() afterwards still mints
+  // a well-formed, UID_FORMAT-matching uid.
+  const nextUid = lab.addItem('scent-a', 1, 1);
+  assert.ok(nextUid, 'expected a uid to be returned');
+  assert.match(nextUid!, /^item-[1-9]\d*$/, 'generated uid must remain well-formed after a rejected huge-uid restore');
 });

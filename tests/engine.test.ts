@@ -368,6 +368,45 @@ test('step(0) never registers a contact even if already inside contact radius', 
   assert.equal(after.trial, before.trial);
 });
 
+test('step(0) does not consume RNG state: interleaving no-op steps must not change the resulting trajectory', () => {
+  // step(0) previously still called sense()'s jitter and chemotaxisSteer's
+  // exploration term, both of which draw from the shared seeded RNG, so a
+  // caller that harmlessly ticks step(0) (e.g. a render loop still running
+  // while paused/backgrounded) would desync same-seed reproducibility for
+  // every subsequent real step even though no observable state changed on
+  // the step(0) call itself.
+  const labBaseline = createLab(555);
+  const labInterleaved = createLab(555);
+
+  for (let i = 0; i < 20; i++) labBaseline.step(0.02);
+
+  for (let i = 0; i < 20; i++) {
+    labInterleaved.step(0); // must be a true no-op, including for RNG draws
+    labInterleaved.step(0.02);
+  }
+
+  const snapBaseline = labBaseline.snapshot();
+  const snapInterleaved = labInterleaved.snapshot();
+  assert.deepEqual(snapInterleaved.fly, snapBaseline.fly);
+  assert.deepEqual(snapInterleaved.brain.weights, snapBaseline.brain.weights);
+});
+
+test('step(0) is a true no-op regardless of in-progress feeding/tasting/dispersal state', () => {
+  // The early return for clampedDt<=0 must apply before any state-specific
+  // branch (stop, dispersal, free walk) resamples sensors or draws RNG.
+  const lab = createLab(556);
+  lab.setRewardOdor('A');
+  lab.resetPosition();
+  lab.moveSource('B', 999, 999);
+  lab.moveSource('A', lab.snapshot().fly.x, lab.snapshot().fly.z);
+  const contacted = lab.step(1 / 60);
+  assert.equal(contacted.behavior, 'feeding');
+
+  const before = lab.snapshot();
+  const after = lab.step(0);
+  assert.deepEqual(after, before);
+});
+
 test('step() with nonfinite dt does not poison engine state', () => {
   const lab = createLab(222);
   const before = lab.snapshot();

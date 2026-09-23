@@ -87,6 +87,16 @@ const ROCK_BLOCK_DISTANCE = ROCK_RADIUS + FLY_RADIUS; // physical collision dist
 // by a positive integer with no leading zero (so "item-0" and "item-01" are
 // rejected as malformed, matching the generator which starts at "item-1").
 const UID_FORMAT = /^item-[1-9]\d*$/;
+// UID_FORMAT alone accepts digit strings far longer than any real generated
+// uid (nextItemUid only ever increments by 1 from 1). Restoring a uid whose
+// numeric suffix exceeds Number.MAX_SAFE_INTEGER would make
+// `Number(uid.slice(...))` an imprecise float (e.g. 1e32) that still passes
+// Number.isInteger (large-magnitude floats round-trip as "integers" in JS),
+// which then poisons `nextItemUid` and causes future addItem() calls to mint
+// malformed uids like "item-1e+32" that no longer match UID_FORMAT at all.
+// Bounding the numeric value here keeps every restored/generated uid a
+// genuine, exactly-representable positive integer.
+const MAX_UID_NUMBER = Number.MAX_SAFE_INTEGER;
 
 /**
  * Fixed (non-learned) basis that expands the 4 raw sensory readings
@@ -419,34 +429,52 @@ class Lab implements LabEngine {
    * heading is reflected across the contact normal, mirroring the wall
    * bounce in `applyBoundary` so the fly visibly deflects off rocks instead
    * of clipping through them.
+   *
+   * Two (or more) rocks can legally sit as close as ITEM_MIN_SEPARATION
+   * (1.5) apart, which is closer than 2 * ROCK_BLOCK_DISTANCE (2.0) would
+   * require to keep their blocking radii from overlapping. A single pass
+   * over `items` therefore is not enough: correcting the fly out of the
+   * first rock's radius can push it into a second, already-checked rock's
+   * radius, leaving it penetrating that rock even though every individual
+   * check "passed". Re-running the full pass until no rock is violated (or
+   * a small bounded number of iterations, since MAX_ITEMS caps the rock
+   * count at 16) resolves overlapping margins instead of only resolving
+   * whichever rock happens to be checked last.
    */
   private applyRockCollisions(): void {
     if (!Number.isFinite(this.fly.x) || !Number.isFinite(this.fly.z)) return;
-    for (const it of this.items) {
-      if (it.kind !== 'rock') continue;
-      if (!Number.isFinite(it.x) || !Number.isFinite(it.z)) continue;
-      const dx = this.fly.x - it.x;
-      const dz = this.fly.z - it.z;
-      const dist = Math.sqrt(dx * dx + dz * dz);
-      if (dist < ROCK_BLOCK_DISTANCE && dist > 1e-6) {
-        const nx = dx / dist;
-        const nz = dz / dist;
-        this.fly.x = it.x + nx * ROCK_BLOCK_DISTANCE;
-        this.fly.z = it.z + nz * ROCK_BLOCK_DISTANCE;
-        // Reflect the heading's direction vector across the contact normal
-        // (n): v' = v - 2*(v.n)*n, then convert back to a heading.
-        const vx = Math.sin(this.fly.heading);
-        const vz = Math.cos(this.fly.heading);
-        const dot = vx * nx + vz * nz;
-        const rvx = vx - 2 * dot * nx;
-        const rvz = vz - 2 * dot * nz;
-        this.fly.heading = Math.atan2(rvx, rvz);
-      } else if (dist <= 1e-6) {
-        // Degenerate exact-centre overlap (should not occur given placement
-        // validation, but guarded so a pathological state can't divide by
-        // zero): push along a fixed axis.
-        this.fly.x = it.x + ROCK_BLOCK_DISTANCE;
+    const MAX_PASSES = 4;
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+      let corrected = false;
+      for (const it of this.items) {
+        if (it.kind !== 'rock') continue;
+        if (!Number.isFinite(it.x) || !Number.isFinite(it.z)) continue;
+        const dx = this.fly.x - it.x;
+        const dz = this.fly.z - it.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist < ROCK_BLOCK_DISTANCE && dist > 1e-6) {
+          const nx = dx / dist;
+          const nz = dz / dist;
+          this.fly.x = it.x + nx * ROCK_BLOCK_DISTANCE;
+          this.fly.z = it.z + nz * ROCK_BLOCK_DISTANCE;
+          // Reflect the heading's direction vector across the contact normal
+          // (n): v' = v - 2*(v.n)*n, then convert back to a heading.
+          const vx = Math.sin(this.fly.heading);
+          const vz = Math.cos(this.fly.heading);
+          const dot = vx * nx + vz * nz;
+          const rvx = vx - 2 * dot * nx;
+          const rvz = vz - 2 * dot * nz;
+          this.fly.heading = Math.atan2(rvx, rvz);
+          corrected = true;
+        } else if (dist <= 1e-6) {
+          // Degenerate exact-centre overlap (should not occur given placement
+          // validation, but guarded so a pathological state can't divide by
+          // zero): push along a fixed axis.
+          this.fly.x = it.x + ROCK_BLOCK_DISTANCE;
+          corrected = true;
+        }
       }
+      if (!corrected) break;
     }
   }
 
@@ -567,6 +595,17 @@ class Lab implements LabEngine {
     // clamp() alone would let it through as NaN; coerce to 0 first.
     const safeDt = Number.isFinite(dt) ? dt : 0;
     const clampedDt = clamp(safeDt, 0, 0.25);
+    // A zero-length step must be a true no-op: no time passes, nothing
+    // moves, and no contact can register (see the dt>0 gate on
+    // checkContacts below), so it must not silently consume RNG draws
+    // either. Both `sense()` (sensor jitter) and `chemotaxisSteer()`
+    // (exploration term) draw from `this.rng`; without this early return a
+    // caller that interleaves harmless step(0) calls with real step(dt)
+    // calls (e.g. a render loop that still ticks while paused/backgrounded)
+    // would desync the RNG stream and break same-seed reproducibility for
+    // every step that follows, even though no observable state (pose,
+    // trial, encounters) changed for the step(0) call itself.
+    if (clampedDt <= 0) return this.snapshot();
     this.time += clampedDt;
     if (this.cooldownRemaining > 0) this.cooldownRemaining = Math.max(0, this.cooldownRemaining - clampedDt);
 
@@ -979,6 +1018,14 @@ class Lab implements LabEngine {
       this.lastEvent = `Ignored restoreItem: uid "${String(uid)}" is not a well-formed item uid.`;
       return null;
     }
+    // UID_FORMAT's \d* accepts digit strings of any length; reject anything
+    // whose numeric value would not round-trip exactly as a JS number (see
+    // the MAX_UID_NUMBER comment), before it can poison nextItemUid.
+    const restoredNumber = Number(uid.slice('item-'.length));
+    if (!Number.isSafeInteger(restoredNumber) || restoredNumber > MAX_UID_NUMBER) {
+      this.lastEvent = `Ignored restoreItem: uid "${uid}" numeric suffix is out of range.`;
+      return null;
+    }
     if (this.items.some((it) => it.uid === uid)) {
       this.lastEvent = `Ignored restoreItem: uid "${uid}" already exists.`;
       return null;
@@ -996,8 +1043,7 @@ class Lab implements LabEngine {
     this.items.push({ uid, kind, x, z, foodPortions });
     // Keep future generated uids clear of a restored numeric uid so a later
     // addItem() can never collide with the just-restored item.
-    const restoredNumber = Number(uid.slice('item-'.length));
-    if (Number.isInteger(restoredNumber) && restoredNumber >= this.nextItemUid) {
+    if (restoredNumber >= this.nextItemUid) {
       this.nextItemUid = restoredNumber + 1;
     }
     this.refreshPassiveState();

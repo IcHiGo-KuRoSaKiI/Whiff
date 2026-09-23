@@ -9,7 +9,7 @@ import './world-tools.css';
 import './select-control.css';
 import { enhanceSelects, refreshSelects } from './select-control';
 import { mountLesson } from './learning/lesson';
-import { createIcons, Play, Pause, RotateCcw, Scan, Orbit, Eye, EyeOff, ArrowLeftRight, ArrowUpRight, FlaskConical, MoveUpRight, Info, X, ChevronRight, Wind, Crosshair, Leaf, Check, Volume2 } from 'lucide';
+import { createIcons, Play, Pause, RotateCcw, Scan, Orbit, Eye, EyeOff, ArrowLeftRight, ArrowUpRight, FlaskConical, MoveUpRight, Info, X, ChevronRight, Wind, Crosshair, Leaf, Check, Volume2, Grid2x2 } from 'lucide';
 import { createLab } from './simulation/engine';
 import { FlyWorld } from './world';
 import { BrainInspector, drawHistory } from './inspector';
@@ -27,7 +27,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
     <section class="world-panel" aria-label="Fly world">
       <div class="world-top"><div class="world-status"><span class="status-dot"></span><strong id="run-state">Exploring</strong><span class="time-code" id="time">00:00</span><span class="meal-count" id="meals">0 bites</span></div><span class="world-caption">THE OLFACTORY ARENA</span><button class="icon-button light" id="full-world" aria-label="Expand arena">${icon('scan')}</button></div>
       <div class="world" id="world"><div class="feeding-label" hidden></div><div class="source-labels" aria-hidden="true"><span data-source="A">A</span><span data-source="B">B</span></div><div class="world-failure" hidden id="webgl-failure">This browser could not start WebGL.<br>Try a browser with hardware acceleration enabled. The learning controls still work.</div></div>
-      <div class="world-controls"><div class="camera-controls" role="group" aria-label="Camera"><button class="active" id="overview">${icon('orbit')} Overview</button><button id="follow">${icon('crosshair')} Follow fly</button><button id="top-view">${icon('scan')} Top view</button></div><button class="field-toggle" id="plumes" aria-pressed="false">${icon('eye')} Reveal scent</button></div>
+      <div class="world-controls"><div class="camera-controls" role="group" aria-label="Camera"><button class="active" id="overview">${icon('orbit')} Overview</button><button id="follow">${icon('crosshair')} Follow fly</button><button id="top-view" aria-label="Top view">${icon('grid-2x2')} Top view</button></div><button class="field-toggle" id="plumes" aria-pressed="false">${icon('eye')} Reveal scent</button></div>
       <div class="world-bottom"><span id="world-hint">Drag to orbit · scroll to explore</span><span id="observer-label">Scent is invisible to the fly.</span></div>
       <div class="arena-caption"><span>${icon('wind')} <strong>Only scent gets in.</strong> No vision. No map. Just two antennae.</span><label class="trace-label"><input type="checkbox" id="trace" checked> Show trail</label></div>
     </section>
@@ -60,7 +60,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
 <div class="toast" role="status" aria-live="polite" id="toast"></div>
 <dialog id="info-dialog"><button class="icon-button close-dialog" aria-label="Close explanation">${icon('x')}</button><div id="dialog-body"></div></dialog>
 `;
-const icons={Play,Pause,RotateCcw,Scan,Orbit,Eye,EyeOff,ArrowLeftRight,ArrowUpRight,FlaskConical,MoveUpRight,Info,X,ChevronRight,Wind,Crosshair,Leaf,Check,Volume2};
+const icons={Play,Pause,RotateCcw,Scan,Orbit,Eye,EyeOff,ArrowLeftRight,ArrowUpRight,FlaskConical,MoveUpRight,Info,X,ChevronRight,Wind,Crosshair,Leaf,Check,Volume2,Grid2x2};
 function refreshIcons(){createIcons({icons,attrs:{'stroke-width':1.6}});}
 refreshIcons();
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -124,6 +124,7 @@ for(const odor of ['A','B'] as const)$(`reward-${odor.toLowerCase()}`).onclick=(
 $('condition').onclick=()=>{
   if(conditioning||!lab.snapshot().learning)return;conditioning=true;invalidateProbe();let trial=0;
   $('condition').innerHTML=`${icon('leaf')} Conditioning… <span>0 / 20</span>`;refreshIcons();
+  update(lab.snapshot());
   const timer=setInterval(()=>{
     if(!lab.snapshot().learning||learningPage){clearInterval(timer);finish();return;}
     lab.condition(1);trial+=1;$('condition').querySelector('span')!.textContent=`${trial} / 20`;update(lab.snapshot());
@@ -136,7 +137,7 @@ $('swap').onclick=()=>{lab.swapSources();world?.clearTrail();notify('Sources swa
 $('reset-memory').onclick=()=>{lab.resetMemory();invalidateProbe();notify('Learned weights reset to zero. The world and reward rule stay the same.');update(lab.snapshot());};
 for(const odor of ['A','B'] as const)$(`move-${odor.toLowerCase()}`).onclick=()=>{if(!world){notify('Moving sources requires WebGL. Try Swap locations instead.');return;}endPlacement();world.placeSource(odor);$('world-hint').textContent=`Click inside the arena to place scent ${odor} · Esc to cancel`;notify(`Click the ground to move scent ${odor}.`);};
 if(world)world.onPlace=(id,x,z)=>{lab.moveSource(id,x,z);$('world-hint').textContent='Drag to orbit · scroll to explore';notify(`Scent ${id} moved. No location data is sent to the controller.`);};
-window.addEventListener('keydown',e=>{if(e.key==='Escape'){world?.placeSource(null);$('world-hint').textContent='Drag to orbit · scroll to explore';}if(e.code==='Space'&&e.target===document.body){e.preventDefault();running=!running;playback();}});
+window.addEventListener('keydown',e=>{if(e.key==='Escape'){world?.placeSource(null);$('world-hint').textContent='Drag to orbit · scroll to explore';}if(e.code==='Space'&&e.target===document.body&&!learningPage){e.preventDefault();running=!running;playback();}});
 $('evaluate').onclick=()=>{
   const r=lab.evaluate();$('evaluation').hidden=false;$('evaluation').innerHTML=`<div class="test-scores"><span>Memory at test <strong>${Math.round(r.trainedSuccess*100)}%</strong></span><span>Untrained control <strong>${Math.round(r.baselineSuccess*100)}%</strong></span></div><p>${r.trials} scent-choice probes · ${r.seeds} seeds · tested at trial ${lab.snapshot().trial}</p><p class="evaluation-description"></p>`;
   $('evaluation').querySelector('.evaluation-description')!.textContent=r.description;
@@ -156,6 +157,8 @@ const itemNames:Record<WorldItemKind,string>={'food-a':'Food A','food-b':'Food B
 const panel=document.querySelector<HTMLElement>('.world-panel')!;
 const stage=document.createElement('div');stage.className='world-stage';while(panel.firstChild)stage.append(panel.firstChild);panel.append(stage);
 const workbench=document.querySelector<HTMLElement>('.world-workbench')!;panel.append(workbench);
+// Overlays live inside the arena so they anchor to its bottom edge, not the stage's (which grows in fullscreen).
+const worldEl=$('world');worldEl.append(document.querySelector('.world-controls')!,document.querySelector('.world-bottom')!);
 workbench.querySelector('h2')!.textContent='Build your world';
 workbench.querySelector('.world-shelf-title p')!.textContent='Choose a tool, then tap the ground. Tap an object to remove it.';
 $('remove-object').hidden=true;
