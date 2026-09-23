@@ -105,3 +105,42 @@ export function carving(owners: number[], hidden: number[], neurons: number, sha
     agreement: owners.length ? agreeing / owners.length : 0,
   };
 }
+
+/** Smallest existing squared-distance score for one pattern. */
+export function nearestDistance(protos: Prototypes, input: number[]): number {
+  return Math.min(...compete(protos, input).distances);
+}
+
+/** A deterministic nearest-rank percentile. `q` is clamped to 0–1. */
+export function percentile(values: number[], q: number): number {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const rank = Math.max(0, Math.ceil(Math.min(1, Math.max(0, q)) * sorted.length) - 1);
+  return sorted[rank];
+}
+
+/** Cut-off learned from ordinary examples: 95% is a useful default for flagging unusual patterns. */
+export function anomalyThreshold(protos: Prototypes, normalPatterns: number[][], q = 0.95): number {
+  return percentile(normalPatterns.map((pattern) => nearestDistance(protos, pattern)), q);
+}
+
+/** Give one pile a shape name, removing that name from any other pile. */
+export function assignPileName(names: Array<number | null>, neuron: number, hidden: number): Array<number | null> {
+  return names.map((name, k) => (k === neuron ? hidden : name === hidden ? null : name));
+}
+
+export interface NamedPileScore {
+  correct: number;
+  total: number;
+  accuracy: number;
+}
+
+/** Grade user-supplied pile names against fresh examples whose hidden source is available to the checker. */
+export function scorePileNames(
+  protos: Prototypes,
+  names: Array<number | null>,
+  examples: Array<{ pattern: number[]; hidden: number }>,
+): NamedPileScore {
+  const correct = examples.filter((example) => names[compete(protos, example.pattern).winner] === example.hidden).length;
+  return { correct, total: examples.length, accuracy: examples.length ? correct / examples.length : 0 };
+}
