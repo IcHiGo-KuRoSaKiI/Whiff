@@ -85,7 +85,9 @@ test('bodies never overlap', () => {
 });
 
 test('a flying fly cannot eat: tasting needs feet on the dish', () => {
-  const flyer = createLab(7, { flies: 1, policy: busy });
+  const alwaysFly = new Array(PARAM_COUNT).fill(0);
+  alwaysFly[PARAM_COUNT - 1] = 2; // fly intent bias only: this network always wants the air
+  const flyer = createLab(7, { flies: 1, policy: alwaysFly });
   let s = flyer.snapshot();
   for (let i = 0; i < 2000 && !s.fly.airborne; i++) s = flyer.step(1 / 30);
   assert.ok(s.fly.airborne && s.fly.y > 0);

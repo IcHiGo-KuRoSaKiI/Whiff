@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createLab } from '../src/simulation/engine.js';
+import { createLab as createRealLab } from '../src/simulation/engine.js';
+import { PARAM_COUNT } from '../src/simulation/policy.js';
+
+// Environment-rule tests use a fixed stand-in network (walk straight, never fly).
+const WALKER = new Array(PARAM_COUNT).fill(0);
+const createLab = (seed?: number) => createRealLab(seed, { policy: WALKER });
 
 test('default world has zero placed items', () => {
   const lab = createLab(1);

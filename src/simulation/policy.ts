@@ -16,7 +16,7 @@ export const PARAM_COUNT = OBS_SIZE * HIDDEN + HIDDEN + HIDDEN * ACT_SIZE + ACT_
 
 /** Names of each observation slot, for the inspector and for tests. */
 export const OBS_NAMES = [
-  'value left', 'value right', 'value change', 'smell left', 'smell right',
+  'value', 'value side (right − left)', 'value change', 'smell strength', 'smell side (right − left)',
   'fly ahead', 'fly right', 'fly behind', 'fly left', 'touch',
   'height', 'climb speed', 'in the air', 'hunger', 'speed', 'fly smell',
 ] as const;

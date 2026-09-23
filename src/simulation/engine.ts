@@ -336,13 +336,15 @@ class Lab implements LabEngine {
   // -------------------------------------------------------------------------
   private observe(fly: Fly): Float32Array {
     const o = fly.obs, b = fly.body, s = fly.sensors, c = s.crowd ?? [0, 0];
+    // Encoders present each sense as a strength plus a left-vs-right comparison,
+    // the way fly brains compare their two antennae.
     const mean = (fly.outputs[0] + fly.outputs[1]) / 2;
-    const smell = (a: number, bb: number) => (a + bb) / (a + bb + 0.25);
-    o[0] = fly.outputs[0];
-    o[1] = fly.outputs[1];
+    const left = s.left[0] + s.left[1], right = s.right[0] + s.right[1];
+    o[0] = mean;
+    o[1] = clamp((fly.outputs[1] - fly.outputs[0]) * 10, -1, 1);
     o[2] = clamp((mean - fly.prevValue) * 5, -1, 1);
-    o[3] = smell(s.left[0], s.left[1]);
-    o[4] = smell(s.right[0], s.right[1]);
+    o[3] = (left + right) / 2 / ((left + right) / 2 + 0.25);
+    o[4] = clamp(((right - left) / (right + left + 0.02)) * 3, -1, 1);
     o[5] = o[6] = o[7] = o[8] = 0;
     const fwdX = Math.sin(b.heading), fwdZ = Math.cos(b.heading);
     for (const other of this.flies) {
@@ -606,7 +608,7 @@ class Lab implements LabEngine {
       x: b.x, y: b.y, z: b.z, heading: b.heading, speed: b.speed, airborne: b.airborne,
       behavior: fly.behavior,
       feedingProgress: fly.stopTotal > 0 ? clamp((fly.stopTotal - fly.stopRemaining) / fly.stopTotal, 0, 1) : 0,
-      meals: fly.meals, hunger: fly.hunger,
+      meals: fly.meals, hunger: fly.hunger, energy: fly.energy,
       valueA: fly.learned[0], valueB: fly.learned[1], crowdValue: fly.learned[2],
     };
   }

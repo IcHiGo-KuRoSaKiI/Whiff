@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createLab } from '../src/simulation/engine.js';
+import { createLab as createRealLab } from '../src/simulation/engine.js';
 import { MovementPolicy, OBS_SIZE, PARAM_COUNT } from '../src/simulation/policy.js';
+
+// These tests pin environment and learning rules, not the trained movement network, so
+// they use a fixed stand-in network: all zeros = walk straight at half speed, never fly.
+// The trained network is exercised by the behavioural test below and tests/policy.test.ts.
+const WALKER = new Array(PARAM_COUNT).fill(0);
+const createLab = (seed?: number) => createRealLab(seed, { policy: WALKER });
 
 test('live value outputs reflect updated memory immediately after a reward', () => {
   for (const mode of ['contact', 'conditioning']) {
@@ -491,7 +497,7 @@ test('behavioural sanity: conditioned fly contacts the rewarded source at least 
   let conditionedWins = 0;
 
   for (const seed of seeds) {
-    const untrained = createLab(seed);
+    const untrained = createRealLab(seed);
     untrained.setRewardOdor('A');
     let untrainedRewardedContacts = 0;
     for (let i = 0; i < 1500; i++) {
@@ -500,7 +506,7 @@ test('behavioural sanity: conditioned fly contacts the rewarded source at least 
       if (snap.encounters > before && snap.lastEvent.includes('rewarded')) untrainedRewardedContacts += 1;
     }
 
-    const conditioned = createLab(seed);
+    const conditioned = createRealLab(seed);
     conditioned.setRewardOdor('A');
     conditioned.condition(60);
     let conditionedRewardedContacts = 0;

@@ -58,6 +58,9 @@ class Circuit {
   readonly ornG: Int32Array; readonly ornP: Int32Array; readonly ornW: Float32Array;
   readonly pnKcP: Int32Array; readonly pnKcK: Int32Array; readonly pnKcW: Float32Array;
   readonly kmK: Int32Array; readonly kmM: Int32Array; readonly kmW0: Float32Array;
+  /** Outgoing-edge index per presynaptic neuron, so a pass only walks synapses of neurons that fire. */
+  readonly pnOut: Int32Array; readonly pnOutStart: Int32Array;
+  readonly kcOut: Int32Array; readonly kcOutStart: Int32Array;
   readonly aplIn: Float32Array; readonly aplOut: Float32Array;
   readonly sign: Float32Array;
   readonly teacherIsPam: Uint8Array;
@@ -76,6 +79,8 @@ class Circuit {
     // Each output neuron's synapses are scaled so its naive drive is comparable across MBONs.
     normalisePerPost(this.kmM, km, this.nMbon);
     this.kmW0 = km;
+    [this.pnOut, this.pnOutStart] = byPre(this.pnKcP, this.nPn);
+    [this.kcOut, this.kcOutStart] = byPre(this.kmK, this.nKc);
     const meanIn = mean(w.kcApl), meanOut = mean(w.aplKc);
     this.aplIn = Float32Array.from(w.kcApl, (v) => v / (meanIn * w.nKc));
     this.aplOut = Float32Array.from(w.aplKc, (v) => v / meanOut);
@@ -95,6 +100,15 @@ class Circuit {
     });
     return mask;
   }
+}
+
+function byPre(pre: Int32Array, nPre: number): [Int32Array, Int32Array] {
+  const start = new Int32Array(nPre + 1);
+  for (let e = 0; e < pre.length; e++) start[pre[e] + 1]++;
+  for (let i = 0; i < nPre; i++) start[i + 1] += start[i];
+  const fill = start.slice(0, nPre), order = new Int32Array(pre.length);
+  for (let e = 0; e < pre.length; e++) order[fill[pre[e]]++] = e;
+  return [order, start];
 }
 
 function split(flat: number[]): [Int32Array, Int32Array, Float32Array] {
@@ -174,7 +188,11 @@ export class MushroomBody {
     this.pn.fill(0);
     for (let e = 0; e < c.ornG.length; e++) this.pn[c.ornP[e]] += c.ornW[e] * glomIn[c.ornG[e]] * norm;
     this.u.fill(0);
-    for (let e = 0; e < c.pnKcK.length; e++) this.u[c.pnKcK[e]] += c.pnKcW[e] * this.pn[c.pnKcP[e]];
+    for (let p = 0; p < this.pn.length; p++) {
+      const a = this.pn[p];
+      if (a === 0) continue;
+      for (let j = c.pnOutStart[p]; j < c.pnOutStart[p + 1]; j++) { const e = c.pnOut[j]; this.u[c.pnKcK[e]] += c.pnKcW[e] * a; }
+    }
     // APL: one inhibitory neuron fed by all KCs, feeding back onto all KCs. Settled by fixed-point iteration.
     let apl = 0;
     for (let it = 0; it < APL_ITERATIONS; it++) {
@@ -191,14 +209,16 @@ export class MushroomBody {
     this.active = active / this.kc.length;
     this.mbon.fill(0);
     let approachLoss = 0, avoidLoss = 0;
-    for (let e = 0; e < c.kmK.length; e++) {
-      const k = this.kc[c.kmK[e]];
+    for (let kc = 0; kc < this.kc.length; kc++) {
+      const k = this.kc[kc];
       if (k === 0) continue;
-      const m = c.kmM[e];
-      this.mbon[m] += this.w[e] * k;
-      // Decoder: learned value = how much the avoid side has been weakened minus how much the approach side has.
-      if (c.sign[m] > 0) approachLoss += (c.kmW0[e] - this.w[e]) * k;
-      else avoidLoss += (c.kmW0[e] - this.w[e]) * k;
+      for (let j = c.kcOutStart[kc]; j < c.kcOutStart[kc + 1]; j++) {
+        const e = c.kcOut[j], m = c.kmM[e];
+        this.mbon[m] += this.w[e] * k;
+        // Decoder: learned value = how much the avoid side has been weakened minus how much the approach side has.
+        if (c.sign[m] > 0) approachLoss += (c.kmW0[e] - this.w[e]) * k;
+        else avoidLoss += (c.kmW0[e] - this.w[e]) * k;
+      }
     }
     const value = avoidLoss * c.valueScale[1] - approachLoss * c.valueScale[0];
     this.lastValue = value > VALUE_LIMIT ? VALUE_LIMIT : value < -VALUE_LIMIT ? -VALUE_LIMIT : value;
@@ -222,8 +242,9 @@ export class MushroomBody {
     let peak = 0;
     for (let k = 0; k < this.kc.length; k++) if (this.kc[k] > peak) peak = this.kc[k];
     if (peak === 0) return;
-    for (let e = 0; e < c.kmK.length; e++) {
-      const k = this.kc[c.kmK[e]];
+    for (let kc = 0; kc < this.kc.length; kc++) for (let j = c.kcOutStart[kc]; j < c.kcOutStart[kc + 1]; j++) {
+      const e = c.kcOut[j];
+      const k = this.kc[kc];
       if (k === 0) continue;
       const pamTaught = c.teacherIsPam[c.kmM[e]] === 1;
       const own = pamTaught ? pam : ppl, other = pamTaught ? ppl : pam;

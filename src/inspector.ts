@@ -1,54 +1,90 @@
 import type { Snapshot } from './simulation/types';
-const colors={ink:'#53634f',a:'#b4822e',b:'#5b8da4',green:'#486c3a'};
+const colors={ink:'#53634f',a:'#b4822e',b:'#5b8da4',green:'#486c3a',cva:'#c75d82',kc:'#3d6b3a',approach:'#4f8a3c',avoid:'#c0553d'};
+import type { CircuitView } from './simulation/engine';
+import { ODOR_A_GLOMERULI, ODOR_B_GLOMERULI } from './simulation/mushroom-body';
+type Zone = { x: number; y: number; w: number; h: number; text: () => string };
 export class BrainInspector {
   private ctx:CanvasRenderingContext2D;
-  private nodes:{x:number;y:number;v:number;label:string;color:string}[]=[];
+  private zones:Zone[]=[];
   private trace: [number,number][]=[];
   private lastSample=-1;
   constructor(private canvas:HTMLCanvasElement, private detail:HTMLElement){
     this.ctx=canvas.getContext('2d')!;
-    canvas.addEventListener('pointermove',e=>{
+    const show=(e:PointerEvent)=>{
       const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*320,y=(e.clientY-r.top)/r.height*230;
-      const n=this.nodes.find(n=>Math.hypot(n.x-x,n.y-y)<14);
-      detail.textContent=n?`${n.label} · ${n.v.toFixed(3)}`:'Hover a circuit unit to inspect its current activity.';
-    });
+      const z=this.zones.find(z=>x>=z.x&&x<=z.x+z.w&&y>=z.y&&y<=z.y+z.h);
+      detail.textContent=z?z.text():'Hover or tap a part of the circuit to see what it is.';
+    };
+    canvas.addEventListener('pointermove',show);canvas.addEventListener('pointerdown',show);
   }
-  draw(s:Snapshot){
+  /** The selected fly's real circuit, live. Every dot is one real neuron (or receptor type). */
+  draw(s:Snapshot,circuit?:CircuitView){
     const dpr=Math.min(devicePixelRatio,2),w=320,h=230;
     if(this.canvas.width!==w*dpr){this.canvas.width=w*dpr;this.canvas.height=h*dpr;}
     const c=this.ctx;c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,h);
-    const sensory=s.brain.sensory,hidden=new Array(12).fill(s.brain.kcActive); // replaced by the real-circuit view
-    this.nodes=[];
-    const senseNames=['Left antenna · A','Left antenna · B','Right antenna · A','Right antenna · B'];
-    const featureNames=['Left A','Left B','Right A','Right B','Total A → learned value','Total B → learned value','A difference (diagnostic)','B difference (diagnostic)','A coincidence (diagnostic)','B coincidence (diagnostic)','Total scent (diagnostic)','A / B contrast (diagnostic)'];
-    for(let i=0;i<4;i++)this.nodes.push({x:38,y:56+i*42,v:sensory[i]??0,label:senseNames[i],color:i%2?colors.b:colors.a});
-    for(let i=0;i<12;i++){const angle=i/12*Math.PI*2;this.nodes.push({x:159+Math.cos(angle)*42,y:120+Math.sin(angle)*66,v:hidden[i]??0,label:featureNames[i],color:colors.green});}
-    for(let i=0;i<2;i++)this.nodes.push({x:281,y:93+i*60,v:s.brain.outputs[i],label:`Scent ${i?'B':'A'} value output`,color:i?colors.b:colors.a});
-    // Match computeHidden's actual dependencies; never invent decorative synapses.
-    const inputs=[[0],[1],[2],[3],[0,2],[1,3],[0,2],[1,3],[0,2],[1,3],[0,1,2,3],[0,1,2,3]];
-    for(let i=0;i<4;i++)for(let j=0;j<12;j++) {
-      if(!inputs[j].includes(i))continue; const a=this.nodes[i],b=this.nodes[4+j];
-      c.strokeStyle=`rgba(87,112,70,${.13+Math.min(1,Math.abs(a.v*b.v))*.55})`;c.lineWidth=.85;
-      c.beginPath();c.moveTo(a.x,a.y);c.bezierCurveTo(85,a.y,110,b.y,b.x,b.y);c.stroke();
-      const activity=Math.min(1,Math.abs(a.v));
-      if(activity>.003){
-        const t=((s.time+s.trial*.13)*.75+i*.21+j*.07)%1;
-        this.packet(a.x,a.y,85,a.y,110,b.y,b.x,b.y,t,activity,a.color);
-      }
-    }
-    for(let k=0;k<2;k++){
-      const a=this.nodes[8+k],b=this.nodes[16+k];c.strokeStyle=k?'rgba(91,141,164,.65)':'rgba(180,130,46,.65)';
-      c.setLineDash(s.brain.weights[k]<0?[3,3]:[]);
-      c.lineWidth=.6+Math.abs(s.brain.weights[k])*2;c.beginPath();c.moveTo(a.x,a.y);c.bezierCurveTo(226,a.y,228,b.y,b.x,b.y);c.stroke();c.setLineDash([]);
-      if(Math.abs(b.v)>.003)this.packet(a.x,a.y,226,a.y,228,b.y,b.x,b.y,((s.time+s.trial*.13)*.75+k*.5)%1,Math.abs(b.v),b.color);
-    }
-    this.nodes.forEach(n=>{
-      const v=Math.sqrt(Math.min(1,Math.abs(n.v)));c.beginPath();c.arc(n.x,n.y,4+v*4,0,Math.PI*2);c.fillStyle='#f8f8ef';c.fill();c.strokeStyle=n.color;c.lineWidth=1+v;c.stroke();
-      c.beginPath();c.arc(n.x,n.y,2+v*2,0,Math.PI*2);c.fillStyle=n.color;c.globalAlpha=.2+v*.8;c.fill();c.globalAlpha=1;
+    this.zones=[];
+    c.font='9px "DM Sans",sans-serif';c.textAlign='left';c.fillStyle=colors.ink;
+    const heads:[number,string][]=[[4,'SMELL'],[46,'53 TYPES'],[92,'139 PN'],[146,'2,597 KC'],[258,'48 MBON']];
+    heads.forEach(([x,t])=>c.fillText(t,x,12));
+    // Smell: A, B and fly smell (cVA) at each antenna.
+    const crowd=s.sensors.crowd??[0,0];
+    const smells:[string,number,number,string][]=[['A',s.sensors.left[0],s.sensors.right[0],colors.a],['B',s.sensors.left[1],s.sensors.right[1],colors.b],['cVA',crowd[0],crowd[1],colors.cva]];
+    smells.forEach(([name,l,r,col],i)=>{
+      const y=34+i*34;c.fillStyle=colors.ink;c.fillText(name,4,y-4);
+      for(const [k,v] of [[0,l],[1,r]] as const){c.fillStyle='#e3e8da';c.fillRect(4,y+k*8,34,5);c.fillStyle=col;c.fillRect(4,y+k*8,34*Math.min(1,v),5);}
+      this.zones.push({x:0,y:y-12,w:42,h:28,text:()=>`${name==='cVA'?'Fly smell (cVA)':'Scent '+name} at left / right antenna: ${l.toFixed(2)} / ${r.toFixed(2)}`});
     });
-    c.font='10px "DM Sans",sans-serif';c.textAlign='center';c.fillStyle=colors.ink;
-    c.fillText('SENSE',38,22);c.fillText('ENCODE',159,22);c.fillText('VALUE',281,22);
-    c.font='11px "DM Sans",sans-serif';c.fillText('A',300,97);c.fillText('B',300,157);
+    if(!circuit){c.fillStyle=colors.ink;c.fillText('Loading the wiring…',120,110);return;}
+    // 53 receptor types (glomeruli).
+    const gH=184/circuit.glom.length;
+    for(let g=0;g<circuit.glom.length;g++){
+      const name=circuit.glomeruli[g],v=Math.min(1,circuit.glom[g]);
+      const col=ODOR_A_GLOMERULI.includes(name)?colors.a:ODOR_B_GLOMERULI.includes(name)?colors.b:name==='DA1'?colors.cva:'#8d9a84';
+      c.fillStyle='#e6eadf';c.fillRect(46,20+g*gH,38,Math.max(1,gH-1));
+      c.fillStyle=col;c.globalAlpha=.25+.75*v;c.fillRect(46,20+g*gH,38*v,Math.max(1,gH-1));c.globalAlpha=1;
+    }
+    this.zones.push({x:44,y:18,w:42,h:188,text:()=>{const on=circuit.glomeruli.filter((_,g)=>circuit.glom[g]>.02);return `Receptor types firing: ${on.length?on.join(', '):'none'}. A and B are made-up smells on real channels; cVA uses its real one, DA1.`;}});
+    // 139 projection neurons, 7 across.
+    for(let i=0;i<circuit.pn.length;i++){
+      const x=92+(i%7)*6,y=20+Math.floor(i/7)*9.2,v=Math.min(1,circuit.pn[i]);
+      c.fillStyle=v>.01?colors.green:'#d7ddcf';c.globalAlpha=v>.01?.35+.65*v:1;c.fillRect(x,y,4.4,6.6);c.globalAlpha=1;
+    }
+    this.zones.push({x:90,y:18,w:44,h:188,text:()=>`${Array.from(circuit.pn).filter(v=>v>.01).length} of 139 projection neurons active. They carry each receptor type up to the mushroom body.`});
+    // 2,597 Kenyon cells, 52 across.
+    let active=0;
+    c.fillStyle='#e1e6d8';c.fillRect(146,20,104,102);
+    for(let k=0;k<circuit.kc.length;k++){
+      const v=circuit.kc[k];if(v<=0)continue;active++;
+      c.fillStyle=colors.kc;c.globalAlpha=.45+.55*Math.min(1,v*3);c.fillRect(146+(k%52)*2,20+Math.floor(k/52)*2,2,2);
+    }
+    c.globalAlpha=1;c.fillStyle=colors.ink;c.fillText(`${(active/circuit.kc.length*100).toFixed(1)}% firing`,146,134);
+    this.zones.push({x:144,y:18,w:108,h:120,text:()=>`${active} of 2,597 Kenyon cells firing. Each smell lights a small, sparse set; the single APL neuron keeps it that way. Learning lives in their synapses onto the output neurons.`});
+    // 48 output neurons: approach (PPL1-taught) vs avoid (PAM-taught).
+    const peak=Math.max(1e-6,...circuit.mbon);
+    let ai=0,vi=0;
+    for(let m=0;m<circuit.mbon.length;m++){
+      const approach=circuit.mbonSign[m]>0,idx=approach?ai++:vi++,col=approach?colors.approach:colors.avoid;
+      const x=approach?262+(idx%3)*9:294+(idx%3)*9,y=24+Math.floor(idx/3)*10.5,v=circuit.mbon[m]/peak;
+      c.beginPath();c.arc(x,y,1.6+v*2.4,0,Math.PI*2);c.fillStyle=col;c.globalAlpha=.25+.75*v;c.fill();c.globalAlpha=1;
+    }
+    c.fillStyle=colors.approach;c.fillText('go',262,128);c.fillStyle=colors.avoid;c.fillText('avoid',292,128);
+    this.zones.push({x:256,y:18,w:62,h:116,text:()=>`Output neurons. Green ones push toward a smell, red ones push away. Which is which comes from the real wiring: PPL1 dopamine teaches the green ones, PAM teaches the red ones.`});
+    // Value and movement network output.
+    c.strokeStyle='#dce2d2';c.beginPath();c.moveTo(4,146);c.lineTo(316,146);c.stroke();
+    c.fillStyle=colors.ink;c.fillText('LEARNED VALUE · L / R',4,160);c.fillText('MOVEMENT NETWORK (artificial)',160,160);
+    s.brain.outputs.forEach((v,i)=>{
+      const y=168+i*14;c.fillStyle='#e3e8da';c.fillRect(4,y,140,8);c.fillStyle='#b9c2ae';c.fillRect(73,y-1,1,10);
+      const wv=Math.max(-1,Math.min(1,v))*70;c.fillStyle=v>=0?colors.approach:colors.avoid;c.fillRect(wv>=0?74:74+wv,y,Math.abs(wv),8);
+    });
+    this.zones.push({x:0,y:150,w:150,h:50,text:()=>`What the smell here means to this fly, per antenna: ${s.brain.outputs.map(v=>v.toFixed(2)).join(' / ')}. 0 = means nothing yet.`});
+    const motor=s.brain.motor,names=['turn','thrust','climb','fly'];
+    names.forEach((n,i)=>{
+      const y=166+i*14,v=i===1?motor[i]*2-1:motor[i];
+      c.fillStyle=colors.ink;c.fillText(n,160,y+7);c.fillStyle='#e3e8da';c.fillRect(196,y,118,8);c.fillStyle='#b9c2ae';c.fillRect(255,y-1,1,10);
+      const wv=Math.max(-1,Math.min(1,v))*59;c.fillStyle=colors.green;c.fillRect(wv>=0?255:255+wv,y,Math.abs(wv),8);
+    });
+    this.zones.push({x:156,y:150,w:164,h:80,text:()=>`A small artificial network (not fly wiring) turns the fly's senses into turn / thrust / climb / fly-or-land. It learned that from reward only. Right now: ${motor.map(v=>v.toFixed(2)).join(', ')}.`});
+    c.fillStyle=colors.ink;c.fillText(`${s.fly.airborne?'flying':'walking'} · ${s.fly.y.toFixed(1)} up`,4,212);
   }
   private packet(x0:number,y0:number,x1:number,y1:number,x2:number,y2:number,x3:number,y3:number,t:number,activity:number,color:string){
     const u=1-t,c=this.ctx;
@@ -73,7 +109,7 @@ export function drawHistory(canvas:HTMLCanvasElement,s:Snapshot){
   for(const v of [-1,0,1]) {const y=top+(1-v)/2*(bottom-top);c.fillText(v>0?'+1':String(v),0,y+3);c.strokeStyle='#dfe4d7';c.lineWidth=1;c.beginPath();c.moveTo(left,y);c.lineTo(right,y);c.stroke();}
   const data=[{trial:0,a:0,b:0,reward:0},...s.history];
   for(const key of ['a','b'] as const){c.strokeStyle=colors[key];c.lineWidth=2;c.beginPath();data.forEach((p,i)=>{
-    const x=left+i/Math.max(20,data.length-1)*(right-left),y=top+(1-p[key])/2*(bottom-top);if(i===0)c.moveTo(x,y);else c.lineTo(x,y);
+    const x=left+i/Math.max(20,data.length-1)*(right-left),y=top+(1-Math.max(-1,Math.min(1,p[key])))/2*(bottom-top);if(i===0)c.moveTo(x,y);else c.lineTo(x,y);
   });c.stroke();}
   c.fillStyle='#6a7565';c.fillText(s.history.length>119?'Recent trials':'0',left,115);c.textAlign='right';c.fillText(`${s.trial} trials`,right,115);
 }
