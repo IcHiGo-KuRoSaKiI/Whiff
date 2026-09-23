@@ -9,6 +9,12 @@ const PLUME_SIGMA = 4;
 const PLUME_SIZE = 30;
 const groundY = 0.03;
 const phone = matchMedia('(max-width: 760px), (pointer: coarse)').matches;
+const TRAIL_CAPACITY = 240;
+const TRAIL_STEP = .08;
+const TRAIL_TELEPORT = 3;
+const TRAIL_LIFE = 8;
+const SELECTED_TRAIL_LIFE = 10;
+const TRAIL_Y_OFFSET = .11;
 
 const sphere = new THREE.SphereGeometry(1, phone ? 12 : 18, phone ? 8 : 12);
 const legGeoUpper = new THREE.CylinderGeometry(.022, .032, 1, 6);
@@ -40,6 +46,27 @@ interface FlyRig {
   label: HTMLButtonElement;
 }
 
+interface FlyTrail {
+  color: string;
+  line: THREE.Line;
+  geometry: THREE.BufferGeometry;
+  material: THREE.ShaderMaterial;
+  positions: Float32Array;
+  colors: Float32Array;
+  born: Float32Array;
+  indices: Uint16Array;
+  positionAttribute: THREE.BufferAttribute;
+  colorAttribute: THREE.BufferAttribute;
+  bornAttribute: THREE.BufferAttribute;
+  indexAttribute: THREE.BufferAttribute;
+  head: number;
+  count: number;
+  hasLast: boolean;
+  lastX: number;
+  lastY: number;
+  lastZ: number;
+}
+
 const wingMat = new THREE.MeshPhysicalMaterial({ color: 0xe8f3dc, transparent: true, opacity: .5, roughness: .2, metalness: .05, side: THREE.DoubleSide, depthWrite: false });
 const blurMat = new THREE.MeshBasicMaterial({ color: 0xeef6e6, transparent: true, opacity: .22, side: THREE.DoubleSide, depthWrite: false });
 const shadowMat = new THREE.MeshBasicMaterial({ color: 0x223018, transparent: true, opacity: .28, depthWrite: false });
@@ -56,9 +83,7 @@ export class FlyWorld {
   private dishes: THREE.Group[] = [];
   private plumes: THREE.Mesh[] = [];
   private markMeshes: THREE.Mesh[] = [];
-  private trail: THREE.Line;
-  private trailPoints: THREE.Vector3[] = [];
-  private trailFly = '';
+  private trails = new Map<string, FlyTrail>();
   private trace = true;
   private following = false;
   private lastTime = -1;
@@ -154,7 +179,6 @@ export class FlyWorld {
     for (let i = 0; i < 40; i++) {
       const m = new THREE.Mesh(new THREE.CircleGeometry(2, 28), markMat.clone()); m.rotation.x = -Math.PI / 2; m.position.y = .07; m.visible = false; this.scene.add(m); this.markMeshes.push(m);
     }
-    this.trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf4f5d9, transparent: true, opacity: .75 })); this.scene.add(this.trail);
     this.resize = new ResizeObserver(() => this.fit()); this.resize.observe(host); this.fit();
     // A tap selects/places; drags and multi-touch gestures never edit the world.
     const pointers = new Set<number>(); let startX = 0, startY = 0, moved = false;
@@ -262,6 +286,113 @@ export class FlyWorld {
     return { id: view.id, group, body, legs, wings, proboscis, head, antennae, shadow, heightLine, ring, label };
   }
 
+  private createTrail(view: FlyView): FlyTrail {
+    const positions = new Float32Array(TRAIL_CAPACITY * 3);
+    const colors = new Float32Array(TRAIL_CAPACITY * 3);
+    const born = new Float32Array(TRAIL_CAPACITY);
+    const indices = new Uint16Array(TRAIL_CAPACITY);
+    const positionAttribute = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
+    const colorAttribute = new THREE.BufferAttribute(colors, 3);
+    const bornAttribute = new THREE.BufferAttribute(born, 1).setUsage(THREE.DynamicDrawUsage);
+    const indexAttribute = new THREE.BufferAttribute(indices, 1).setUsage(THREE.DynamicDrawUsage);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', positionAttribute);
+    geometry.setAttribute('color', colorAttribute);
+    geometry.setAttribute('aBorn', bornAttribute);
+    geometry.setIndex(indexAttribute);
+    geometry.setDrawRange(0, 0);
+    const material = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uNow: { value: 0 },
+        uLife: { value: TRAIL_LIFE },
+        uOpacity: { value: .34 },
+      },
+      vertexShader: `
+        attribute vec3 color;
+        attribute float aBorn;
+        uniform float uNow;
+        uniform float uLife;
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          float age = max(0.0, uNow - aBorn);
+          vColor = color;
+          vAlpha = (1.0 - smoothstep(uLife * 0.12, uLife, age)) * uOpacity;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          if (vAlpha <= 0.001) discard;
+          gl_FragColor = vec4(vColor, vAlpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    const line = new THREE.Line(geometry, material);
+    line.frustumCulled = false;
+    line.renderOrder = 4;
+    line.visible = this.trace;
+    this.scene.add(line);
+    const trail: FlyTrail = { color: view.color, line, geometry, material, positions, colors, born, indices, positionAttribute, colorAttribute, bornAttribute, indexAttribute, head: 0, count: 0, hasLast: false, lastX: 0, lastY: 0, lastZ: 0 };
+    this.setTrailColor(trail, view.color);
+    return trail;
+  }
+
+  private setTrailColor(trail: FlyTrail, color: string) {
+    const tint = new THREE.Color(color);
+    for (let i = 0; i < TRAIL_CAPACITY; i++) {
+      const p = i * 3;
+      trail.colors[p] = tint.r; trail.colors[p + 1] = tint.g; trail.colors[p + 2] = tint.b;
+    }
+    trail.color = color;
+    trail.colorAttribute.needsUpdate = true;
+  }
+
+  private disposeTrail(trail: FlyTrail) {
+    this.scene.remove(trail.line);
+    trail.geometry.dispose();
+    trail.material.dispose();
+  }
+
+  private updateTrail(trail: FlyTrail, fly: FlyView, selected: boolean, time: number, sample: boolean) {
+    if (trail.color !== fly.color) this.setTrailColor(trail, fly.color);
+    trail.material.uniforms.uNow.value = time;
+    trail.material.uniforms.uLife.value = selected ? SELECTED_TRAIL_LIFE : TRAIL_LIFE;
+    trail.material.uniforms.uOpacity.value = selected ? .9 : .34;
+    trail.line.renderOrder = selected ? 5 : 4;
+    trail.line.visible = this.trace;
+    if (!sample) return;
+
+    const floor = this.g(fly.x, fly.z);
+    const y = (fly.airborne ? Math.max(fly.y, floor) : floor) + TRAIL_Y_OFFSET;
+    const dx = fly.x - trail.lastX, dy = y - trail.lastY, dz = fly.z - trail.lastZ;
+    const distanceSq = dx * dx + dy * dy + dz * dz;
+    if (trail.hasLast && distanceSq > TRAIL_TELEPORT * TRAIL_TELEPORT) {
+      trail.head = 0; trail.count = 0; trail.hasLast = false;
+      trail.geometry.setDrawRange(0, 0);
+    }
+    if (trail.hasLast && distanceSq <= TRAIL_STEP * TRAIL_STEP) return;
+
+    const slot = trail.head, p = slot * 3;
+    trail.positions[p] = fly.x; trail.positions[p + 1] = y; trail.positions[p + 2] = fly.z;
+    trail.born[slot] = time;
+    trail.head = (trail.head + 1) % TRAIL_CAPACITY;
+    trail.count = Math.min(trail.count + 1, TRAIL_CAPACITY);
+    trail.lastX = fly.x; trail.lastY = y; trail.lastZ = fly.z; trail.hasLast = true;
+
+    const oldest = trail.count === TRAIL_CAPACITY ? trail.head : 0;
+    for (let i = 0; i < trail.count; i++) trail.indices[i] = (oldest + i) % TRAIL_CAPACITY;
+    trail.positionAttribute.needsUpdate = true;
+    trail.bornAttribute.needsUpdate = true;
+    trail.indexAttribute.needsUpdate = true;
+    trail.geometry.setDrawRange(0, trail.count);
+  }
+
   /** Fly names stay readable: when two overlap on screen, lift the lower-priority one above the other. */
   private spreadFlyNames() {
     const boxes: { el: HTMLElement; x: number; y: number; w: number; sel: boolean }[] = [];
@@ -323,11 +454,17 @@ export class FlyWorld {
     this.snapshot = s;
     const ids = new Set(s.flies.map(f => f.id));
     this.rigs.forEach((rig, id) => { if (!ids.has(id)) { this.disposeRig(rig); this.rigs.delete(id); } });
+    this.trails.forEach((trail, id) => { if (!ids.has(id)) { this.disposeTrail(trail); this.trails.delete(id); } });
+    const sampleTrails = s.time !== this.lastTime;
     for (const f of s.flies) {
       let rig = this.rigs.get(f.id);
       if (!rig) { rig = this.createFly(f); this.rigs.set(f.id, rig); }
+      let trail = this.trails.get(f.id);
+      if (!trail) { trail = this.createTrail(f); this.trails.set(f.id, trail); }
       this.pose(rig, f, s, realTime);
+      this.updateTrail(trail, f, f.id === s.selectedFly, s.time, sampleTrails);
     }
+    if (sampleTrails) this.lastTime = s.time;
     this.spreadFlyNames();
     this.dishes.forEach((dish, i) => { const source = s.sources[i]; dish.visible = !!source; this.plumes[i].visible = this.showPlumes && !!source; if (!source) return; dish.position.set(source.x, .10, source.z); this.plumes[i].position.x = source.x; this.plumes[i].position.z = source.z; this.foodMeshes[i].forEach((food, j) => food.visible = j < (source.foodPortions ?? 6)); });
     this.markMeshes.forEach((mesh, i) => {
@@ -335,14 +472,6 @@ export class FlyWorld {
       if (mark) { mesh.position.set(mark.x, .07 + i * .0005, mark.z); (mesh.material as THREE.MeshBasicMaterial).opacity = .32 * mark.strength; }
     });
     const me = s.flies.find(f => f.id === s.selectedFly);
-    if (me && s.time !== this.lastTime) {
-      if (this.trailFly !== me.id) { this.trailPoints = []; this.trailFly = me.id; }
-      const p = new THREE.Vector3(me.x, me.y + .09, me.z), prev = this.trailPoints.at(-1);
-      if (prev && p.distanceTo(prev) > 3) this.trailPoints = [];
-      if (!prev || p.distanceTo(prev) > .1) { this.trailPoints.push(p); if (this.trailPoints.length > 700) this.trailPoints.shift(); this.trail.geometry.dispose(); this.trail.geometry = new THREE.BufferGeometry().setFromPoints(this.trailPoints); }
-      this.lastTime = s.time;
-    }
-    this.trail.visible = this.trace;
     if (this.following && me) {
       const target = new THREE.Vector3(me.x, me.y + .3, me.z); this.controls.target.lerp(target, .07);
       this.camera.position.lerp(new THREE.Vector3(me.x + 5, me.y + 6, me.z + 7), .04);
@@ -476,11 +605,17 @@ export class FlyWorld {
   }
   get dragging() { return !!this.drag?.active; }
   setPlumes(enabled: boolean) { this.showPlumes = enabled; this.plumes.forEach(p => p.visible = enabled); this.itemViews.forEach(v => { if (v.plume) v.plume.visible = enabled; }); }
-  setTrace(enabled: boolean) { this.trace = enabled; }
+  setTrace(enabled: boolean) { this.trace = enabled; this.trails.forEach(trail => { trail.line.visible = enabled; }); }
   follow() { this.following = true; }
   overview() { this.following = false; this.camera.position.set(...(phone ? [22, 27, 29] : [30, 32, 36]) as [number, number, number]); this.controls.target.set(0, 1, 0); }
   topView() { this.following = false; this.camera.position.set(.01, 52, .01); this.controls.target.set(0, 0, 0); }
-  clearTrail() { this.trailPoints = []; this.trail.geometry.dispose(); this.trail.geometry = new THREE.BufferGeometry(); }
+  clearTrail() {
+    this.trails.forEach(trail => {
+      trail.head = 0; trail.count = 0; trail.hasLast = false;
+      trail.geometry.setDrawRange(0, 0);
+    });
+    this.lastTime = -1;
+  }
   placeSource(id: Odor | null) { this.placement = id; this.controls.enabled = id === null; this.renderer.domElement.style.cursor = id ? 'crosshair' : 'grab'; }
   placeItem(kind: WorldItemKind | 'remove') { this.placement = kind; this.controls.enabled = false; this.renderer.domElement.style.cursor = 'crosshair'; }
   selectItem(uid: string | null) { this.selectedItem = uid; this.itemViews.forEach((view, id) => { view.label.classList.toggle('selected', id === uid); view.label.setAttribute('aria-pressed', String(id === uid)); }); }
