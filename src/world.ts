@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Snapshot, Odor, WorldItem, WorldItemKind, FlyView, TerrainBlock } from './simulation/types';
 import { groundAt } from './simulation/terrain';
+import { cssColor } from './theme';
 
 const HALF = 16; // must match the engine's WORLD_HALF
 const ITEM_BOUND = 15;
@@ -13,7 +14,9 @@ const phone = matchMedia('(max-width: 760px), (pointer: coarse)').matches;
 const sphere = new THREE.SphereGeometry(1, phone ? 12 : 18, phone ? 8 : 12);
 const legGeoUpper = new THREE.CylinderGeometry(.022, .032, 1, 6);
 const legGeoLower = new THREE.CylinderGeometry(.009, .021, 1, 6);
-function mat(color: THREE.ColorRepresentation, roughness = .75) { return new THREE.MeshStandardMaterial({ color, roughness }); }
+function themed<T extends THREE.Material>(material:T,token:string):T{material.userData.themeColor=token;return material;}
+function mat(token: string, roughness = .75) { return themed(new THREE.MeshStandardMaterial({ color: cssColor(token), roughness }),token); }
+function flyMat(base:string,tint:string,mix:number,roughness:number){const material=new THREE.MeshStandardMaterial({color:new THREE.Color(cssColor(base)).lerp(new THREE.Color(tint),mix),roughness});material.userData.flyTheme={base,tint,mix};return material;}
 function ellipsoid(parent: THREE.Object3D, material: THREE.Material, position: number[], scale: number[], shadow = true) {
   const mesh = new THREE.Mesh(sphere, material);
   mesh.position.set(position[0], position[1], position[2]); mesh.scale.set(scale[0], scale[1], scale[2]);
@@ -40,9 +43,9 @@ interface FlyRig {
   label: HTMLButtonElement;
 }
 
-const wingMat = new THREE.MeshPhysicalMaterial({ color: 0xe8f3dc, transparent: true, opacity: .5, roughness: .2, metalness: .05, side: THREE.DoubleSide, depthWrite: false });
-const blurMat = new THREE.MeshBasicMaterial({ color: 0xeef6e6, transparent: true, opacity: .22, side: THREE.DoubleSide, depthWrite: false });
-const shadowMat = new THREE.MeshBasicMaterial({ color: 0x223018, transparent: true, opacity: .28, depthWrite: false });
+const wingMat = themed(new THREE.MeshPhysicalMaterial({ color: cssColor('--world-wing'), transparent: true, opacity: .5, roughness: .2, metalness: .05, side: THREE.DoubleSide, depthWrite: false }),'--world-wing');
+const blurMat = themed(new THREE.MeshBasicMaterial({ color: cssColor('--world-wing-blur'), transparent: true, opacity: .22, side: THREE.DoubleSide, depthWrite: false }),'--world-wing-blur');
+const shadowMat = themed(new THREE.MeshBasicMaterial({ color: cssColor('--world-shadow'), transparent: true, opacity: .28, depthWrite: false }),'--world-shadow');
 const shadowGeo = new THREE.CircleGeometry(.42, 20);
 const ringGeo = new THREE.RingGeometry(.62, .72, 32);
 
@@ -71,7 +74,7 @@ export class FlyWorld {
   private flyLabels: HTMLElement;
   private showPlumes = false;
   private selectedItem: string | null = null;
-  private selectionRing = new THREE.Mesh(new THREE.RingGeometry(.84, .92, 48), new THREE.MeshBasicMaterial({ color: 0x426437, side: THREE.DoubleSide, depthWrite: false }));
+  private selectionRing = new THREE.Mesh(new THREE.RingGeometry(.84, .92, 48), themed(new THREE.MeshBasicMaterial({ color: cssColor('--world-selection'), side: THREE.DoubleSide, depthWrite: false }),'--world-selection'));
   /** names = fly names + compact dish counts (+ selected/hovered/close-up object labels); all = everything; off = selected only. */
   private labelMode: 'names' | 'all' | 'off' = 'all';
   private hoveredItem: string | null = null;
@@ -91,7 +94,7 @@ export class FlyWorld {
   public canMove: ((uid: string, x: number, z: number) => boolean) | null = null;
   public onMove: ((uid: string, x: number, z: number) => void) | null = null;
   private drag: { uid: string; startX: number; startY: number; active: boolean; x: number; z: number; ok: boolean; ox: number; oz: number } | null = null;
-  private ghost = new THREE.Mesh(new THREE.RingGeometry(.9, 1.05, 40), new THREE.MeshBasicMaterial({ color: 0x3f8f3a, side: THREE.DoubleSide, transparent: true, opacity: .85, depthWrite: false }));
+  private ghost = new THREE.Mesh(new THREE.RingGeometry(.9, 1.05, 40), themed(new THREE.MeshBasicMaterial({ color: cssColor('--world-valid'), side: THREE.DoubleSide, transparent: true, opacity: .85, depthWrite: false }),'--world-valid'));
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: !phone, alpha: true, powerPreference: 'high-performance' });
@@ -105,56 +108,58 @@ export class FlyWorld {
     this.selectionRing.rotation.x = -Math.PI / 2; this.selectionRing.position.y = .13; this.selectionRing.visible = false; this.scene.add(this.selectionRing);
     this.itemLabels = document.createElement('div'); this.itemLabels.className = 'item-labels'; host.append(this.itemLabels);
     this.flyLabels = document.createElement('div'); this.flyLabels.className = 'fly-labels'; host.append(this.flyLabels);
-    this.scene.background = new THREE.Color('#d9e1cf'); this.scene.fog = new THREE.Fog('#d9e1cf', 62, 125);
+    this.scene.background = new THREE.Color(cssColor('--world-background')); this.scene.fog = new THREE.Fog(cssColor('--world-background'), 62, 125);
     this.camera.position.set(...(phone ? [22, 27, 29] : [30, 32, 36]) as [number, number, number]);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(0, 1, 0); this.controls.enableDamping = true; this.controls.dampingFactor = .08;
     this.controls.maxPolarAngle = Math.PI / 2.05; this.controls.minDistance = 3; this.controls.maxDistance = 85;
     this.controls.addEventListener('start', () => { this.following = false; });
-    this.scene.add(new THREE.HemisphereLight(0xf9ffe8, 0x657556, 2.6));
-    const sun = new THREE.DirectionalLight(0xfff3d6, 3); sun.position.set(-18, 34, 12); sun.castShadow = true;
+    const hemi=new THREE.HemisphereLight(cssColor('--world-hemi-sky'),cssColor('--world-hemi-ground'),2.6);hemi.userData.themeSky='--world-hemi-sky';hemi.userData.themeGround='--world-hemi-ground';this.scene.add(hemi);
+    const sun = new THREE.DirectionalLight(cssColor('--world-sun'), 3); sun.userData.themeColor='--world-sun'; sun.position.set(-18, 34, 12); sun.castShadow = true;
     sun.shadow.mapSize.set(phone ? 1024 : 2048, phone ? 1024 : 2048);
     Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, far: 90 }); sun.shadow.bias = -.0006; this.scene.add(sun);
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(25, 25.4, .8, 96), mat(0xabb89c)); base.position.y = -.5; base.receiveShadow = true; this.scene.add(base);
-    const soil = new THREE.Mesh(new THREE.CylinderGeometry(24.6, 24.6, .18, 96), mat(0x8f9f80)); soil.position.y = -.06; soil.receiveShadow = true; this.scene.add(soil);
-    const arena = new THREE.Mesh(new THREE.BoxGeometry(HALF * 2 + .2, .1, HALF * 2 + .2), mat(0xb8c3a5)); arena.position.y = -.01; arena.receiveShadow = true; this.scene.add(arena);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(25, 25.4, .8, 96), mat('--world-base')); base.position.y = -.5; base.receiveShadow = true; this.scene.add(base);
+    const soil = new THREE.Mesh(new THREE.CylinderGeometry(24.6, 24.6, .18, 96), mat('--world-soil')); soil.position.y = -.06; soil.receiveShadow = true; this.scene.add(soil);
+    const arena = new THREE.Mesh(new THREE.BoxGeometry(HALF * 2 + .2, .1, HALF * 2 + .2), mat('--world-arena')); arena.position.y = -.01; arena.receiveShadow = true; this.scene.add(arena);
     // Surveying lines describe world coordinates for the audience; flies never see them.
-    const grid = new THREE.GridHelper(HALF * 2, HALF, 0x97a589, 0xacb99b); grid.position.y = .046;
+    const grid = new THREE.GridHelper(HALF * 2, HALF, cssColor('--world-grid-center'), cssColor('--world-grid')); grid.userData.themeGrid=true; grid.position.y = .046;
     (grid.material as THREE.Material).transparent = true; (grid.material as THREE.Material).opacity = .32; this.scene.add(grid);
-    const rimMat = mat(0xd4dec4);
+    const rimMat = mat('--world-rim');
     for (const side of [-1, 1]) {
       const wall = new THREE.Mesh(new THREE.BoxGeometry(HALF * 2 + .6, .3, .2), rimMat); wall.position.set(0, .12, side * (HALF + .2)); wall.castShadow = true; this.scene.add(wall);
       const other = new THREE.Mesh(new THREE.BoxGeometry(.2, .3, HALF * 2 + .6), rimMat); other.position.set(side * (HALF + .2), .12, 0); other.castShadow = true; this.scene.add(other);
     }
     // Faint corner posts mark the top of the flight space (8 units of sky).
-    const postMat = new THREE.MeshBasicMaterial({ color: 0x9aa98c, transparent: true, opacity: .35 });
+    const postMat = themed(new THREE.MeshBasicMaterial({ color: cssColor('--world-post'), transparent: true, opacity: .35 }),'--world-post');
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, 8, 6), postMat); post.position.set(sx * (HALF + .2), 4, sz * (HALF + .2)); this.scene.add(post);
     }
     this.createGarden();
     for (let i = 0; i < 2; i++) {
       const dish = new THREE.Group();
-      const saucer = new THREE.Mesh(new THREE.CylinderGeometry(.65, .58, .12, 40), mat(0xe3dfc8)); saucer.receiveShadow = true; saucer.castShadow = true; dish.add(saucer);
-      const content = new THREE.Mesh(new THREE.CylinderGeometry(.48, .48, .05, 40), mat(0x9b8060)); content.position.y = .09; dish.add(content);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(.57, .04, 8, 40), mat(0xf4efdb)); rim.rotation.x = Math.PI / 2; rim.position.y = .09; dish.add(rim);
+      const saucer = new THREE.Mesh(new THREE.CylinderGeometry(.65, .58, .12, 40), mat('--world-dish')); saucer.receiveShadow = true; saucer.castShadow = true; dish.add(saucer);
+      const content = new THREE.Mesh(new THREE.CylinderGeometry(.48, .48, .05, 40), mat('--world-dish-content')); content.position.y = .09; dish.add(content);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(.57, .04, 8, 40), mat('--world-dish-rim')); rim.rotation.x = Math.PI / 2; rim.position.y = .09; dish.add(rim);
       const food: THREE.Mesh[] = [];
-      for (let j = 0; j < 6; j++) { const angle = j * 2.4, r = j === 0 ? 0 : .22; food.push(ellipsoid(dish, mat(0xd4b57c), [Math.sin(angle) * r, .16, Math.cos(angle) * r], [.12, .07, .1])); }
+      for (let j = 0; j < 6; j++) { const angle = j * 2.4, r = j === 0 ? 0 : .22; food.push(ellipsoid(dish, mat('--world-food'), [Math.sin(angle) * r, .16, Math.cos(angle) * r], [.12, .07, .1])); }
       this.foodMeshes.push(food);
       this.scene.add(dish); this.dishes.push(dish);
-      const plume = new THREE.Mesh(new THREE.PlaneGeometry(PLUME_SIZE, PLUME_SIZE), new THREE.ShaderMaterial({
+      const scentToken=i?'--scent-b':'--scent-a';
+      const plumeMaterial=new THREE.ShaderMaterial({
         transparent: true, depthWrite: false, side: THREE.DoubleSide,
-        uniforms: { uColor: { value: new THREE.Color(i ? '#83b5d4' : '#f0cb78') } },
+        uniforms: { uColor: { value: new THREE.Color(cssColor(scentToken)) } },
         vertexShader: 'varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
         fragmentShader: `varying vec2 vUv; uniform vec3 uColor; void main(){float d=length(vUv-.5)*${PLUME_SIZE.toFixed(1)};float c=exp(-d*d/(2.*${PLUME_SIGMA.toFixed(1)}*${PLUME_SIGMA.toFixed(1)}));gl_FragColor=vec4(uColor,c*.46);}`,
-      }));
+      });plumeMaterial.userData.themeUniform=scentToken;
+      const plume = new THREE.Mesh(new THREE.PlaneGeometry(PLUME_SIZE, PLUME_SIZE), plumeMaterial);
       plume.rotation.x = -Math.PI / 2; plume.position.y = .06 + i * .001; plume.visible = false; this.scene.add(plume); this.plumes.push(plume);
     }
-    const markMat = new THREE.MeshBasicMaterial({ color: 0xd46a8c, transparent: true, opacity: .3, depthWrite: false, side: THREE.DoubleSide });
+    const markMat = themed(new THREE.MeshBasicMaterial({ color: cssColor('--world-mark'), transparent: true, opacity: .3, depthWrite: false, side: THREE.DoubleSide }),'--world-mark');
     for (let i = 0; i < 40; i++) {
       const m = new THREE.Mesh(new THREE.CircleGeometry(2, 28), markMat.clone()); m.rotation.x = -Math.PI / 2; m.position.y = .07; m.visible = false; this.scene.add(m); this.markMeshes.push(m);
     }
-    this.trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf4f5d9, transparent: true, opacity: .75 })); this.scene.add(this.trail);
+    this.trail = new THREE.Line(new THREE.BufferGeometry(), themed(new THREE.LineBasicMaterial({ color: cssColor('--world-trail'), transparent: true, opacity: .75 }),'--world-trail')); this.scene.add(this.trail);
     this.resize = new ResizeObserver(() => this.fit()); this.resize.observe(host); this.fit();
     // A tap selects/places; drags and multi-touch gestures never edit the world.
     const pointers = new Set<number>(); let startX = 0, startY = 0, moved = false;
@@ -178,7 +183,7 @@ export class FlyWorld {
   }
 
   private createGarden() {
-    const leafMat = mat(0x526f47), paleLeaf = mat(0x6f865c), stemMat = mat(0x6a7752), stone = mat(0x929b7e), bloom = mat(0xe7c25a), bloom2 = mat(0xd98aa0);
+    const leafMat = mat('--world-leaf'), paleLeaf = mat('--world-pale-leaf'), stemMat = mat('--world-stem'), stone = mat('--world-stone'), bloom = mat('--world-bloom'), bloom2 = mat('--world-bloom-2');
     // A ring of plants outside the walls: scenery only, never obstacles or smells.
     const count = phone ? 12 : 20;
     for (let p = 0; p < count; p++) {
@@ -199,7 +204,7 @@ export class FlyWorld {
     }
     // Grass tufts and pebbles, instanced so they're cheap on phones.
     const tuftGeo = new THREE.ConeGeometry(.08, .55, 4);
-    const tufts = new THREE.InstancedMesh(tuftGeo, mat(0x6c8a52), phone ? 160 : 360);
+    const tufts = new THREE.InstancedMesh(tuftGeo, mat('--world-tuft'), phone ? 160 : 360);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     for (let i = 0; i < tufts.count; i++) {
       const a = i * 2.39996, r = 17.3 + (i * 37 % 70) / 10;
@@ -208,7 +213,7 @@ export class FlyWorld {
       tufts.setMatrixAt(i, m);
     }
     this.scene.add(tufts);
-    const pebbles = new THREE.InstancedMesh(sphere, mat(0xb8c0a3), 60);
+    const pebbles = new THREE.InstancedMesh(sphere, mat('--world-pebble'), 60);
     for (let i = 0; i < 60; i++) {
       const a = i * 1.7, r = 17 + (i * 29 % 60) / 10;
       m.compose(new THREE.Vector3(Math.cos(a) * r, .05, Math.sin(a) * r), q.identity(), new THREE.Vector3(.14 + (i % 3) * .06, .07, .17));
@@ -219,8 +224,7 @@ export class FlyWorld {
 
   private createFly(view: FlyView): FlyRig {
     const tint = new THREE.Color(view.color);
-    const shellColor = new THREE.Color(0x665039).lerp(tint, .45), darkColor = new THREE.Color(0x302b24).lerp(tint, .25);
-    const shell = mat(shellColor, .5), dark = mat(darkColor, .5), leg = mat(0x50462e, .7), eye = mat(0xa65032, .32);
+    const shell = flyMat('--world-fly-shell',view.color,.45,.5), dark = flyMat('--world-fly-dark',view.color,.25,.5), leg = mat('--world-leg', .7), eye = mat('--world-eye', .32);
     const group = new THREE.Group(), body = new THREE.Group();
     group.add(body); body.scale.setScalar(.78);
     ellipsoid(body, shell, [0, .45, -.24], [.26, .23, .43], false);
@@ -228,8 +232,8 @@ export class FlyWorld {
     const head = ellipsoid(body, shell, [0, .51, .46], [.24, .19, .20], false);
     ellipsoid(body, eye, [-.19, .56, .51], [.105, .14, .12], false); ellipsoid(body, eye, [.19, .56, .51], [.105, .14, .12], false);
     const proboscis = new THREE.Group();
-    proboscis.add(cylinderBetween(new THREE.Vector3(0, .43, .58), new THREE.Vector3(0, .18, .86), .025, mat(0x806443)));
-    ellipsoid(proboscis, mat(0x705735), [0, .17, .88], [.065, .025, .045], false);
+    proboscis.add(cylinderBetween(new THREE.Vector3(0, .43, .58), new THREE.Vector3(0, .18, .86), .025, mat('--world-proboscis')));
+    ellipsoid(proboscis, mat('--world-proboscis-tip'), [0, .17, .88], [.065, .025, .045], false);
     proboscis.visible = false; body.add(proboscis);
     for (let i = 0; i < 3; i++) {
       const stripe = new THREE.Mesh(new THREE.TorusGeometry(.18 - i * .018, .025, 5, 20), dark);
@@ -239,7 +243,7 @@ export class FlyWorld {
     for (const side of [-1, 1]) {
       const wing = ellipsoid(body, wingMat, [side * .29, .72, -.27], [.20, .014, .56], false); wing.rotation.y = side * .38; wing.rotation.z = side * .12; wings.push(wing);
       body.add(cylinderBetween(new THREE.Vector3(side * .1, .58, .59), new THREE.Vector3(side * .20, .63, .85), .014, leg));
-      antennae.push(ellipsoid(body, mat(0xe7d9a2), [side * .20, .63, .85], [.038, .025, .045], false));
+      antennae.push(ellipsoid(body, mat('--world-antenna'), [side * .20, .63, .85], [.038, .025, .045], false));
       for (let i = 0; i < 3; i++) {
         const upper = new THREE.Mesh(legGeoUpper, leg), lower = new THREE.Mesh(legGeoLower, leg);
         body.add(upper, lower); legs.push({ upper, lower, side, i });
@@ -335,12 +339,12 @@ export class FlyWorld {
     this.syncTerrain(s.terrain ?? []);
     // A tiny flash where a lunge happened (red if it hit someone).
     const lunges = s.lunges ?? [];
-    while (this.flashes.length < lunges.length) { const m = new THREE.Mesh(new THREE.RingGeometry(.25, .42, 24), new THREE.MeshBasicMaterial({ color: 0xc0553d, transparent: true, depthWrite: false, side: THREE.DoubleSide })); m.rotation.x = -Math.PI / 2; this.scene.add(m); this.flashes.push(m); }
+    while (this.flashes.length < lunges.length) { const m = new THREE.Mesh(new THREE.RingGeometry(.25, .42, 24), themed(new THREE.MeshBasicMaterial({ color: cssColor('--world-invalid'), transparent: true, depthWrite: false, side: THREE.DoubleSide }),'--world-invalid')); m.rotation.x = -Math.PI / 2; this.scene.add(m); this.flashes.push(m); }
     this.flashes.forEach((m, i) => {
       const l = lunges[i]; m.visible = !!l; if (!l) return;
       const age = Math.max(0, s.time - l.time) / .6;
       m.position.set(l.x, this.g(l.x, l.z) + .12, l.z); m.scale.setScalar(1 + age * 2.2);
-      const mm = m.material as THREE.MeshBasicMaterial; mm.opacity = .9 * (1 - age); mm.color.set(l.hit ? 0xc0553d : 0xb9a37a);
+      const mm = m.material as THREE.MeshBasicMaterial; mm.opacity = .9 * (1 - age); mm.userData.themeColor=l.hit?'--world-invalid':'--world-lunge-miss';mm.color.set(cssColor(mm.userData.themeColor));
     });
     this.syncItems(s.items);
     const selected = s.items.find(it => it.uid === this.selectedItem); this.selectionRing.visible = !!selected; if (selected) this.selectionRing.position.set(selected.x, .13, selected.z);
@@ -413,7 +417,7 @@ export class FlyWorld {
       if (i < 2) { w.visible = !f.airborne; w.rotation.z = (i ? 1 : -1) * (.12 + Math.sin(t * 9) * .025); }
       else w.visible = f.airborne; // blur discs
     });
-    rig.antennae.forEach((a, i) => { if (!selected) return; const v = Math.max(...(i ? s.sensors.right : s.sensors.left)); (a.material as THREE.MeshStandardMaterial).emissive.setRGB(v * .18, v * .12, 0); });
+    rig.antennae.forEach((a, i) => { if (!selected) return; const v = Math.max(...(i ? s.sensors.right : s.sensors.left)); (a.material as THREE.MeshStandardMaterial).emissive.copy(new THREE.Color(cssColor('--scent-a')).multiplyScalar(v*.2)); });
     const floor = this.g(f.x, f.z);
     rig.shadow.position.set(f.x, floor + .055, f.z);
     const h = Math.max(0, f.y - floor);
@@ -426,6 +430,30 @@ export class FlyWorld {
     rig.label.classList.toggle('selected', selected); rig.label.hidden = !p.visible || (this.labelMode === 'off' && !selected); rig.label.setAttribute('aria-pressed', String(selected));
     rig.label.setAttribute('aria-label', `${f.name}${selected ? ', selected' : ''}. ${f.airborne ? 'Flying' : 'Walking'}, ${f.meals} bites.`);
     void realTime;
+  }
+
+  applyTheme() {
+    const background=cssColor('--world-background');
+    (this.scene.background as THREE.Color).set(background);
+    if(this.scene.fog instanceof THREE.Fog)this.scene.fog.color.set(background);
+    this.scene.traverse((object)=>{
+      if(object instanceof THREE.HemisphereLight){object.color.set(cssColor(object.userData.themeSky));object.groundColor.set(cssColor(object.userData.themeGround));}
+      else if(object instanceof THREE.Light&&object.userData.themeColor)object.color.set(cssColor(object.userData.themeColor));
+      if(object instanceof THREE.GridHelper&&object.userData.themeGrid){
+        const attribute=object.geometry.getAttribute('color') as THREE.BufferAttribute;
+        const center=new THREE.Color(cssColor('--world-grid-center')),grid=new THREE.Color(cssColor('--world-grid'));
+        for(let i=0;i<attribute.count;i++){const color=Math.floor(i/4)===HALF/2?center:grid;attribute.setXYZ(i,color.r,color.g,color.b);}attribute.needsUpdate=true;
+      }
+      if(!('material' in object))return;
+      const materials=Array.isArray(object.material)?object.material:[object.material];
+      materials.forEach((material:THREE.Material)=>{
+        const fly=material.userData.flyTheme as {base:string;tint:string;mix:number}|undefined;
+        if(fly&&'color' in material)(material as THREE.MeshStandardMaterial).color.copy(new THREE.Color(cssColor(fly.base)).lerp(new THREE.Color(fly.tint),fly.mix));
+        else if(material.userData.themeColor&&'color' in material)(material as THREE.MeshBasicMaterial).color.set(cssColor(material.userData.themeColor));
+        const uniform=material.userData.themeUniform as string|undefined;
+        if(uniform&&material instanceof THREE.ShaderMaterial)material.uniforms.uColor.value.set(cssColor(uniform));
+      });
+    });
   }
 
   drawCalls() { return this.renderer.info.render.calls; }
@@ -448,9 +476,9 @@ export class FlyWorld {
     for (const m of this.terrainMeshes) { this.scene.remove(m); m.geometry.dispose(); }
     this.terrainMeshes = [];
     for (const t of blocks) {
-      const side = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.d), mat(t.kind === 'ridge' ? 0x8c8a74 : 0xb09d78, .9));
+      const side = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.d), mat(t.kind === 'ridge' ? '--world-ridge-side' : '--world-mesa-side', .9));
       side.position.set(t.x, t.h / 2, t.z); side.castShadow = true; side.receiveShadow = true;
-      const top = new THREE.Mesh(new THREE.BoxGeometry(t.w + .04, .08, t.d + .04), mat(t.kind === 'ridge' ? 0x9aa087 : 0x9fb383, .85));
+      const top = new THREE.Mesh(new THREE.BoxGeometry(t.w + .04, .08, t.d + .04), mat(t.kind === 'ridge' ? '--world-ridge-top' : '--world-mesa-top', .85));
       top.position.set(t.x, t.h + .02, t.z); top.receiveShadow = true;
       this.scene.add(side, top); this.terrainMeshes.push(side, top);
     }
@@ -480,7 +508,8 @@ export class FlyWorld {
     const snap = (v: number) => THREE.MathUtils.clamp(Math.round(v * 2) / 2, -ITEM_BOUND, ITEM_BOUND);
     d.x = snap(p.x + d.ox); d.z = snap(p.z + d.oz); d.ok = this.canMove?.(d.uid, d.x, d.z) ?? true;
     this.ghost.visible = true; this.ghost.position.set(d.x, this.g(d.x, d.z) + .09, d.z);
-    (this.ghost.material as THREE.MeshBasicMaterial).color.set(d.ok ? 0x3f8f3a : 0xc0553d);
+    (this.ghost.material as THREE.MeshBasicMaterial).userData.themeColor=d.ok?'--world-valid':'--world-invalid';
+    (this.ghost.material as THREE.MeshBasicMaterial).color.set(cssColor(d.ok ? '--world-valid' : '--world-invalid'));
   }
   private groundAt(clientX: number, clientY: number): THREE.Vector3 | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -540,12 +569,12 @@ export class FlyWorld {
       if (!view) {
         const group = new THREE.Group(), food: THREE.Mesh[] = []; let plume: THREE.Mesh | null = null;
         if (item.kind === 'rock') {
-          const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(.7, 1), mat(0x78836c)); stone.position.y = .35; stone.scale.y = .75; stone.rotation.set(.2, .4, .1); stone.castShadow = true; stone.receiveShadow = true; group.add(stone);
+          const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(.7, 1), mat('--world-rock')); stone.position.y = .35; stone.scale.y = .75; stone.rotation.set(.2, .4, .1); stone.castShadow = true; stone.receiveShadow = true; group.add(stone);
         } else {
           const foodKind = item.kind.startsWith('food');
-          const pad = new THREE.Mesh(new THREE.CylinderGeometry(foodKind ? .57 : .32, foodKind ? .62 : .38, .09, 28), mat(foodKind ? 0xa8b58b : 0xe0dac1)); pad.position.y = .08; pad.receiveShadow = true; group.add(pad);
-          if (foodKind) { for (let j = 0; j < 6; j++) { const a = j * 2.4; food.push(ellipsoid(group, mat(0xd9b976), [Math.cos(a) * .27, .22, Math.sin(a) * .27], [.17, .12, .14])); } }
-          else { const vial = new THREE.Mesh(new THREE.CylinderGeometry(.13, .18, .42, 16), mat(0x9cac85)); vial.position.y = .3; vial.castShadow = true; group.add(vial); ellipsoid(group, mat(0x586f49), [0, .55, 0], [.18, .055, .18]); }
+          const pad = new THREE.Mesh(new THREE.CylinderGeometry(foodKind ? .57 : .32, foodKind ? .62 : .38, .09, 28), mat(foodKind ? '--world-item-food-pad' : '--world-item-scent-pad')); pad.position.y = .08; pad.receiveShadow = true; group.add(pad);
+          if (foodKind) { for (let j = 0; j < 6; j++) { const a = j * 2.4; food.push(ellipsoid(group, mat('--world-item-food'), [Math.cos(a) * .27, .22, Math.sin(a) * .27], [.17, .12, .14])); } }
+          else { const vial = new THREE.Mesh(new THREE.CylinderGeometry(.13, .18, .42, 16), mat('--world-vial')); vial.position.y = .3; vial.castShadow = true; group.add(vial); ellipsoid(group, mat('--world-vial-top'), [0, .55, 0], [.18, .055, .18]); }
           const index = item.kind.endsWith('a') ? 0 : 1;
           plume = new THREE.Mesh(this.plumes[index].geometry, (this.plumes[index].material as THREE.ShaderMaterial).clone()); plume.rotation.x = -Math.PI / 2; plume.position.y = .064; plume.visible = this.showPlumes; group.add(plume);
         }
@@ -576,7 +605,7 @@ export class FlyWorld {
       if (view.label.textContent !== shown) view.label.textContent = shown;
       view.label.setAttribute('aria-label', text);
       // Kind can change in place (A ⇄ B): recolour the smell cloud to match.
-      if (view.plume) (view.plume.material as THREE.ShaderMaterial).uniforms.uColor.value.set(item.kind.endsWith('a') ? '#f0cb78' : item.kind.endsWith('b') ? '#83b5d4' : '#b39ddb');
+      if (view.plume) {const material=view.plume.material as THREE.ShaderMaterial;const token=item.kind.endsWith('a')?'--scent-a':item.kind.endsWith('b')?'--scent-b':'--scent-c';material.userData.themeUniform=token;material.uniforms.uColor.value.set(cssColor(token));}
     }
   }
 }

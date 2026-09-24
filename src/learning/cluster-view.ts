@@ -12,9 +12,11 @@ import {
 import { fitProjection, project } from './projection';
 import { mountDrawTest, miniGrid } from './draw-test';
 import { refreshSelects } from '../select-control';
+import { cssColor, refreshThemeColors } from '../theme';
 
 /** One colour per neuron, used on the tiles, maps, and win table. */
-export const NEURON_COLORS = ['#3f7a34', '#b4622d', '#2f6f96', '#8a4f9e', '#a8841c'];
+const readNeuronColors=()=>[1,2,3,4,5].map((n)=>cssColor(`--neuron-${n}`));
+export let NEURON_COLORS = readNeuronColors();
 const SHAPE_MARKS = ['triangle', 'square', 'diamond'] as const;
 const RANDOM_STARTS = [3, 4, 5, 6, 7, 8, 9, 10];
 const MAX_DOTS = 240;
@@ -766,6 +768,7 @@ export function mountCluster(host: HTMLElement) {
   const hiddenObserver = new MutationObserver(() => { if (host.hidden) stopRun(false); });
   hiddenObserver.observe(host, { attributes: true, attributeFilter: ['hidden'] });
 
+  window.addEventListener('whiff-theme',()=>{refreshThemeColors();NEURON_COLORS=readNeuronColors();drawAll();});
   drawAll();
   Object.assign(window, {
     clusterLab: {

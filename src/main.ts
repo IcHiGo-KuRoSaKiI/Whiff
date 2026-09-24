@@ -1,3 +1,4 @@
+import './theme.css';
 import '@fontsource/dm-sans/400.css';
 import '@fontsource/dm-sans/500.css';
 import '@fontsource/dm-sans/600.css';
@@ -9,17 +10,24 @@ import './world-tools.css';
 import './select-control.css';
 import { enhanceSelects, refreshSelects } from './select-control';
 import { mountLesson } from './learning/lesson';
-import { createIcons, Play, Pause, RotateCcw, Scan, Orbit, Eye, EyeOff, ArrowLeftRight, ArrowUpRight, FlaskConical, MoveUpRight, Info, X, ChevronRight, Wind, Crosshair, Leaf, Check, Volume2, Grid2x2 } from 'lucide';
+import { createIcons, Play, Pause, RotateCcw, Scan, Orbit, Eye, EyeOff, ArrowLeftRight, ArrowUpRight, FlaskConical, MoveUpRight, Info, X, ChevronRight, Wind, Crosshair, Leaf, Check, Volume2, Grid2x2, Monitor, Sun, Moon } from 'lucide';
+import { cssColor, refreshThemeColors } from './theme';
 import { FlyWorld } from './world';
 import { BrainInspector, drawHistory } from './inspector';
 import type { Odor, Snapshot, WorldItemKind, WorldItem, Relation, FlyView } from './simulation/types';
 import type { WhiffLab } from './simulation/engine';
 
 const icon=(name:string)=>`<i data-lucide="${name}" aria-hidden="true"></i>`;
+type ThemeChoice='system'|'light'|'dark';
+const readTheme=():ThemeChoice=>{try{const saved=localStorage.getItem('whiff-theme');if(saved==='light'||saved==='dark')return saved;}catch{}return 'system';};
+let themeChoice:ThemeChoice=readTheme();
+const nextTheme=(choice:ThemeChoice):ThemeChoice=>choice==='system'?'light':choice==='light'?'dark':'system';
+const themeIcon=(choice:ThemeChoice)=>choice==='system'?'monitor':choice==='light'?'sun':'moon';
+const themeName=(choice:ThemeChoice)=>choice[0].toUpperCase()+choice.slice(1);
 document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
 <header class="app-header">
   <a class="brand" href="#" aria-label="Whiff home"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 14c-7-16-19-7-9 3l9 4m0-7c7-16 19-7 9 3l-9 4M20 12v19m-4-13-8 4m8 1-7 7m15-12 8 4m-8 1 7 7"/><ellipse cx="20" cy="22" rx="4" ry="9"/></svg><span>whiff<span class="brand-divider"></span><span class="brand-sub">The learning lab</span></span></a>
-  <nav class="page-nav" aria-label="Main navigation"><a href="#arena" id="nav-arena">Fly world</a><a href="#learn" id="nav-learn">How learning works</a></nav><div class="header-right"><button class="text-button" id="about">About the model ${icon('arrow-up-right')}</button></div>
+  <nav class="page-nav" aria-label="Main navigation"><a href="#arena" id="nav-arena">Fly world</a><a href="#learn" id="nav-learn">How learning works</a></nav><button class="theme-toggle" id="theme-toggle" aria-label="Theme: ${themeName(themeChoice)}. Activate for ${themeName(nextTheme(themeChoice))}." title="Theme: ${themeName(themeChoice)}">${icon(themeIcon(themeChoice))}</button><div class="header-right"><button class="text-button" id="about">About the model ${icon('arrow-up-right')}</button></div>
 </header>
 <main id="arena-page">
   <section class="intro"><div><h1>Real fly wiring.<br class="mobile-break"> A room to fly in.</h1><p>I gave every fly the real smell-learning wiring from a fruit fly's brain. I never tell them where to go.</p></div><p class="intro-note neuron-count" id="neuron-count" aria-live="polite"></p></section>
@@ -63,7 +71,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
 <div class="toast" role="status" aria-live="polite" id="toast"></div>
 <dialog id="info-dialog"><button class="icon-button close-dialog" aria-label="Close explanation">${icon('x')}</button><div id="dialog-body"></div></dialog>
 `;
-const icons={Play,Pause,RotateCcw,Scan,Orbit,Eye,EyeOff,ArrowLeftRight,ArrowUpRight,FlaskConical,MoveUpRight,Info,X,ChevronRight,Wind,Crosshair,Leaf,Check,Volume2,Grid2x2};
+const icons={Play,Pause,RotateCcw,Scan,Orbit,Eye,EyeOff,ArrowLeftRight,ArrowUpRight,FlaskConical,MoveUpRight,Info,X,ChevronRight,Wind,Crosshair,Leaf,Check,Volume2,Grid2x2,Monitor,Sun,Moon};
 function refreshIcons(){createIcons({icons,attrs:{'stroke-width':1.6}});}
 refreshIcons();
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -350,7 +358,7 @@ function updateSocial(s:Snapshot){
   // Four lines per pair at most, fanned out so they don't sit on top of each other.
   const fan:Record<Kind,number>={trailed:-7.5,ateAfter:-2.5,fought:2.5,bumped:7.5};
   const arrow=(r:Relation,kind:Kind)=>{const a=pos.get(r.from)!,b=pos.get(r.to)!,dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,ox=-dy/d*fan[kind],oy=dx/d*fan[kind];const x1=a.x+dx/d*16+ox,y1=a.y+dy/d*16+oy,x2=b.x-dx/d*18+ox,y2=b.y-dy/d*18+oy;const green=kind==='trailed'||kind==='ateAfter';return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" class="rel-${kind}" stroke-width="${Math.min(6,1+r[kind]*.8)}" marker-end="url(#arrow-${green?'g':'r'})"><title>${byId.get(r.from)!.name} → ${byId.get(r.to)!.name}: ${r[kind]}× ${kind==='ateAfter'?'ate after':kind}</title></line>`;};
-  $('social-graph').innerHTML=`<defs><marker id="arrow-g" viewBox="0 0 8 8" refX="7" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 8 4 0 8z" fill="#4f8a3c"/></marker><marker id="arrow-r" viewBox="0 0 8 8" refX="7" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 8 4 0 8z" fill="#c0553d"/></marker></defs>`+
+  $('social-graph').innerHTML=`<defs><marker id="arrow-g" viewBox="0 0 8 8" refX="7" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 8 4 0 8z" fill="${cssColor('--approach')}"/></marker><marker id="arrow-r" viewBox="0 0 8 8" refX="7" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 8 4 0 8z" fill="${cssColor('--avoid')}"/></marker></defs>`+
     edges.flatMap(r=>KINDS.map(k=>r[k]?arrow(r,k):'')).join('')+
     s.flies.map(f=>{const p=pos.get(f.id)!;return `<g class="${f.id===s.selectedFly?'me':''}"><circle cx="${p.x}" cy="${p.y}" r="14" fill="${f.color}"/><text x="${p.x}" y="${p.y+28}">${f.name}</text></g>`;}).join('');
   const total=(k:Kind)=>edges.reduce((a,r)=>a+r[k],0);
@@ -369,3 +377,12 @@ function route(){
 }
 window.addEventListener('hashchange',route);route();
 enhanceSelects();
+
+function paintThemeControl(){const button=$('theme-toggle');const next=nextTheme(themeChoice);button.innerHTML=icon(themeIcon(themeChoice));button.setAttribute('aria-label',`Theme: ${themeName(themeChoice)}. Activate for ${themeName(next)}.`);button.setAttribute('title',`Theme: ${themeName(themeChoice)}`);refreshIcons();}
+function announceTheme(){refreshThemeColors();window.dispatchEvent(new Event('whiff-theme'));}
+function setTheme(choice:ThemeChoice){themeChoice=choice;if(choice==='system')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=choice;try{if(choice==='system')localStorage.removeItem('whiff-theme');else localStorage.setItem('whiff-theme',choice);}catch{}paintThemeControl();announceTheme();}
+$('theme-toggle').onclick=()=>setTheme(nextTheme(themeChoice));
+const darkScheme=matchMedia('(prefers-color-scheme: dark)');
+darkScheme.addEventListener('change',announceTheme);
+window.addEventListener('whiff-theme',()=>{world?.applyTheme();socialKey='';updateSocial(lab.snapshot());const meta=document.querySelector<HTMLMetaElement>('#theme-color');if(meta)meta.content=cssColor('--theme-meta');});
+refreshThemeColors();world?.applyTheme();const themeMeta=document.querySelector<HTMLMetaElement>('#theme-color');if(themeMeta)themeMeta.content=cssColor('--theme-meta');
