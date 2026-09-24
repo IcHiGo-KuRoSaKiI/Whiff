@@ -15,6 +15,8 @@ const TRAIL_TELEPORT = 3;
 const TRAIL_LIFE = 8;
 const SELECTED_TRAIL_LIFE = 10;
 const TRAIL_Y_OFFSET = .11;
+const TRAIL_WIDTH = .14;
+const SELECTED_TRAIL_WIDTH = .24;
 
 const sphere = new THREE.SphereGeometry(1, phone ? 12 : 18, phone ? 8 : 12);
 const legGeoUpper = new THREE.CylinderGeometry(.022, .032, 1, 6);
@@ -48,16 +50,18 @@ interface FlyRig {
 
 interface FlyTrail {
   color: string;
-  line: THREE.Line;
+  ribbon: THREE.Mesh;
   geometry: THREE.BufferGeometry;
   material: THREE.ShaderMaterial;
   positions: Float32Array;
-  colors: Float32Array;
+  sides: Float32Array;
   born: Float32Array;
+  along: Float32Array;
   indices: Uint16Array;
   positionAttribute: THREE.BufferAttribute;
-  colorAttribute: THREE.BufferAttribute;
+  sideAttribute: THREE.BufferAttribute;
   bornAttribute: THREE.BufferAttribute;
+  alongAttribute: THREE.BufferAttribute;
   indexAttribute: THREE.BufferAttribute;
   head: number;
   count: number;
@@ -65,6 +69,15 @@ interface FlyTrail {
   lastX: number;
   lastY: number;
   lastZ: number;
+  lastSideX: number;
+  lastSideZ: number;
+}
+
+// Trail palette lives here so a future floor theme only needs this one adjustment.
+function trailColor(flyColor: string) {
+  const color = new THREE.Color(flyColor), hsl = { h: 0, s: 0, l: 0 };
+  color.getHSL(hsl);
+  return color.setHSL(hsl.h, Math.min(1, hsl.s + .16), THREE.MathUtils.clamp(hsl.l - .05, .38, .56));
 }
 
 const wingMat = new THREE.MeshPhysicalMaterial({ color: 0xe8f3dc, transparent: true, opacity: .5, roughness: .2, metalness: .05, side: THREE.DoubleSide, depthWrite: false });
@@ -287,74 +300,90 @@ export class FlyWorld {
   }
 
   private createTrail(view: FlyView): FlyTrail {
-    const positions = new Float32Array(TRAIL_CAPACITY * 3);
-    const colors = new Float32Array(TRAIL_CAPACITY * 3);
-    const born = new Float32Array(TRAIL_CAPACITY);
-    const indices = new Uint16Array(TRAIL_CAPACITY);
+    // Two fixed vertices per ring-buffer point; six indices join each pair into a ribbon segment.
+    const positions = new Float32Array(TRAIL_CAPACITY * 2 * 3);
+    const sides = new Float32Array(TRAIL_CAPACITY * 2 * 2);
+    const born = new Float32Array(TRAIL_CAPACITY * 2);
+    const along = new Float32Array(TRAIL_CAPACITY * 2);
+    const indices = new Uint16Array((TRAIL_CAPACITY - 1) * 6);
     const positionAttribute = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
-    const colorAttribute = new THREE.BufferAttribute(colors, 3);
+    const sideAttribute = new THREE.BufferAttribute(sides, 2).setUsage(THREE.DynamicDrawUsage);
     const bornAttribute = new THREE.BufferAttribute(born, 1).setUsage(THREE.DynamicDrawUsage);
+    const alongAttribute = new THREE.BufferAttribute(along, 1).setUsage(THREE.DynamicDrawUsage);
     const indexAttribute = new THREE.BufferAttribute(indices, 1).setUsage(THREE.DynamicDrawUsage);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', positionAttribute);
-    geometry.setAttribute('color', colorAttribute);
+    geometry.setAttribute('aSide', sideAttribute);
     geometry.setAttribute('aBorn', bornAttribute);
+    geometry.setAttribute('aAlong', alongAttribute);
     geometry.setIndex(indexAttribute);
     geometry.setDrawRange(0, 0);
     const material = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
       uniforms: {
+        uColor: { value: trailColor(view.color) },
         uNow: { value: 0 },
         uLife: { value: TRAIL_LIFE },
-        uOpacity: { value: .34 },
+        uOpacity: { value: .55 },
+        uWidth: { value: TRAIL_WIDTH },
       },
       vertexShader: `
-        attribute vec3 color;
+        attribute vec2 aSide;
         attribute float aBorn;
+        attribute float aAlong;
         uniform float uNow;
         uniform float uLife;
         uniform float uOpacity;
-        varying vec3 vColor;
+        uniform float uWidth;
         varying float vAlpha;
         void main() {
           float age = max(0.0, uNow - aBorn);
-          vColor = color;
-          vAlpha = (1.0 - smoothstep(uLife * 0.12, uLife, age)) * uOpacity;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          float lengthFade = pow(max(aAlong, 0.0), 0.45);
+          float ageFade = 1.0 - smoothstep(uLife * 0.12, uLife, age);
+          vAlpha = lengthFade * ageFade * uOpacity;
+          vec3 ribbonPosition = position + vec3(aSide.x * uWidth * 0.5, 0.0, aSide.y * uWidth * 0.5);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(ribbonPosition, 1.0);
         }`,
       fragmentShader: `
-        varying vec3 vColor;
+        uniform vec3 uColor;
         varying float vAlpha;
         void main() {
           if (vAlpha <= 0.001) discard;
-          gl_FragColor = vec4(vColor, vAlpha);
+          gl_FragColor = vec4(uColor, vAlpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
     });
-    const line = new THREE.Line(geometry, material);
-    line.frustumCulled = false;
-    line.renderOrder = 4;
-    line.visible = this.trace;
-    this.scene.add(line);
-    const trail: FlyTrail = { color: view.color, line, geometry, material, positions, colors, born, indices, positionAttribute, colorAttribute, bornAttribute, indexAttribute, head: 0, count: 0, hasLast: false, lastX: 0, lastY: 0, lastZ: 0 };
-    this.setTrailColor(trail, view.color);
-    return trail;
+    const ribbon = new THREE.Mesh(geometry, material);
+    ribbon.frustumCulled = false;
+    ribbon.renderOrder = 4;
+    ribbon.visible = this.trace;
+    this.scene.add(ribbon);
+    return {
+      color: view.color, ribbon, geometry, material, positions, sides, born, along, indices,
+      positionAttribute, sideAttribute, bornAttribute, alongAttribute, indexAttribute,
+      head: 0, count: 0, hasLast: false, lastX: 0, lastY: 0, lastZ: 0, lastSideX: 1, lastSideZ: 0,
+    };
   }
 
   private setTrailColor(trail: FlyTrail, color: string) {
-    const tint = new THREE.Color(color);
-    for (let i = 0; i < TRAIL_CAPACITY; i++) {
-      const p = i * 3;
-      trail.colors[p] = tint.r; trail.colors[p + 1] = tint.g; trail.colors[p + 2] = tint.b;
-    }
+    trail.material.uniforms.uColor.value.copy(trailColor(color));
     trail.color = color;
-    trail.colorAttribute.needsUpdate = true;
+  }
+
+  private setTrailSide(trail: FlyTrail, slot: number, x: number, z: number) {
+    const p = slot * 4;
+    trail.sides[p] = -x; trail.sides[p + 1] = -z;
+    trail.sides[p + 2] = x; trail.sides[p + 3] = z;
   }
 
   private disposeTrail(trail: FlyTrail) {
-    this.scene.remove(trail.line);
+    this.scene.remove(trail.ribbon);
     trail.geometry.dispose();
     trail.material.dispose();
   }
@@ -363,9 +392,10 @@ export class FlyWorld {
     if (trail.color !== fly.color) this.setTrailColor(trail, fly.color);
     trail.material.uniforms.uNow.value = time;
     trail.material.uniforms.uLife.value = selected ? SELECTED_TRAIL_LIFE : TRAIL_LIFE;
-    trail.material.uniforms.uOpacity.value = selected ? .9 : .34;
-    trail.line.renderOrder = selected ? 5 : 4;
-    trail.line.visible = this.trace;
+    trail.material.uniforms.uOpacity.value = selected ? .8 : .55;
+    trail.material.uniforms.uWidth.value = selected ? SELECTED_TRAIL_WIDTH : TRAIL_WIDTH;
+    trail.ribbon.renderOrder = selected ? 5 : 4;
+    trail.ribbon.visible = this.trace;
     if (!sample) return;
 
     const floor = this.g(fly.x, fly.z);
@@ -374,23 +404,59 @@ export class FlyWorld {
     const distanceSq = dx * dx + dy * dy + dz * dz;
     if (trail.hasLast && distanceSq > TRAIL_TELEPORT * TRAIL_TELEPORT) {
       trail.head = 0; trail.count = 0; trail.hasLast = false;
+      trail.lastSideX = 1; trail.lastSideZ = 0;
       trail.geometry.setDrawRange(0, 0);
     }
     if (trail.hasLast && distanceSq <= TRAIL_STEP * TRAIL_STEP) return;
 
-    const slot = trail.head, p = slot * 3;
+    let sideX = trail.lastSideX, sideZ = trail.lastSideZ;
+    const horizontalSq = dx * dx + dz * dz;
+    if (trail.hasLast && horizontalSq > 1e-6) {
+      const inverseLength = 1 / Math.sqrt(horizontalSq);
+      sideX = -dz * inverseLength; sideZ = dx * inverseLength;
+    }
+    const slot = trail.head;
+    if (trail.hasLast) {
+      const previous = (slot + TRAIL_CAPACITY - 1) % TRAIL_CAPACITY;
+      let jointX = sideX, jointZ = sideZ;
+      if (trail.count > 1) {
+        const before = (slot + TRAIL_CAPACITY - 2) % TRAIL_CAPACITY, bp = before * 6;
+        const tangentX = fly.x - trail.positions[bp], tangentZ = fly.z - trail.positions[bp + 2];
+        const tangentSq = tangentX * tangentX + tangentZ * tangentZ;
+        if (tangentSq > 1e-6) {
+          const inverseTangent = 1 / Math.sqrt(tangentSq);
+          jointX = -tangentZ * inverseTangent; jointZ = tangentX * inverseTangent;
+        }
+      }
+      this.setTrailSide(trail, previous, jointX, jointZ);
+    }
+    this.setTrailSide(trail, slot, sideX, sideZ);
+
+    const p = slot * 6, b = slot * 2;
     trail.positions[p] = fly.x; trail.positions[p + 1] = y; trail.positions[p + 2] = fly.z;
-    trail.born[slot] = time;
+    trail.positions[p + 3] = fly.x; trail.positions[p + 4] = y; trail.positions[p + 5] = fly.z;
+    trail.born[b] = time; trail.born[b + 1] = time;
     trail.head = (trail.head + 1) % TRAIL_CAPACITY;
     trail.count = Math.min(trail.count + 1, TRAIL_CAPACITY);
-    trail.lastX = fly.x; trail.lastY = y; trail.lastZ = fly.z; trail.hasLast = true;
+    trail.lastX = fly.x; trail.lastY = y; trail.lastZ = fly.z;
+    trail.lastSideX = sideX; trail.lastSideZ = sideZ; trail.hasLast = true;
 
     const oldest = trail.count === TRAIL_CAPACITY ? trail.head : 0;
-    for (let i = 0; i < trail.count; i++) trail.indices[i] = (oldest + i) % TRAIL_CAPACITY;
+    for (let i = 0; i < trail.count; i++) {
+      const point = (oldest + i) % TRAIL_CAPACITY, vertex = point * 2;
+      const progress = trail.count > 1 ? i / (trail.count - 1) : 1;
+      trail.along[vertex] = progress; trail.along[vertex + 1] = progress;
+      if (i === trail.count - 1) continue;
+      const next = ((oldest + i + 1) % TRAIL_CAPACITY) * 2, k = i * 6;
+      trail.indices[k] = vertex; trail.indices[k + 1] = vertex + 1; trail.indices[k + 2] = next;
+      trail.indices[k + 3] = vertex + 1; trail.indices[k + 4] = next + 1; trail.indices[k + 5] = next;
+    }
     trail.positionAttribute.needsUpdate = true;
+    trail.sideAttribute.needsUpdate = true;
     trail.bornAttribute.needsUpdate = true;
+    trail.alongAttribute.needsUpdate = true;
     trail.indexAttribute.needsUpdate = true;
-    trail.geometry.setDrawRange(0, trail.count);
+    trail.geometry.setDrawRange(0, Math.max(0, trail.count - 1) * 6);
   }
 
   /** Fly names stay readable: when two overlap on screen, lift the lower-priority one above the other. */
@@ -630,13 +696,14 @@ export class FlyWorld {
   }
   get dragging() { return !!this.drag?.active; }
   setPlumes(enabled: boolean) { this.showPlumes = enabled; this.plumes.forEach(p => p.visible = enabled); this.itemViews.forEach(v => { if (v.plume) v.plume.visible = enabled; }); }
-  setTrace(enabled: boolean) { this.trace = enabled; this.trails.forEach(trail => { trail.line.visible = enabled; }); }
+  setTrace(enabled: boolean) { this.trace = enabled; this.trails.forEach(trail => { trail.ribbon.visible = enabled; }); }
   follow() { this.following = true; }
   overview() { this.following = false; this.camera.position.set(...(phone ? [22, 27, 29] : [30, 32, 36]) as [number, number, number]); this.controls.target.set(0, 1, 0); }
   topView() { this.following = false; this.camera.position.set(.01, 52, .01); this.controls.target.set(0, 0, 0); }
   clearTrail() {
     this.trails.forEach(trail => {
       trail.head = 0; trail.count = 0; trail.hasLast = false;
+      trail.lastSideX = 1; trail.lastSideZ = 0;
       trail.geometry.setDrawRange(0, 0);
     });
     this.lastTime = -1;
