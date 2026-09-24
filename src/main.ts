@@ -22,7 +22,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
   <nav class="page-nav" aria-label="Main navigation"><a href="#arena" id="nav-arena">Fly world</a><a href="#learn" id="nav-learn">How learning works</a></nav><div class="header-right"><button class="text-button" id="about">About the model ${icon('arrow-up-right')}</button></div>
 </header>
 <main id="arena-page">
-  <section class="intro"><div><h1>Real fly wiring.<br class="mobile-break"> A room to fly in.</h1><p>I gave every fly the real smell-learning wiring from a fruit fly's brain. I never tell them where to go.</p></div><div class="intro-note">Mushroom body from<br><strong>FlyWire, 2,597 Kenyon cells.</strong></div></section>
+  <section class="intro"><div><h1>Real fly wiring.<br class="mobile-break"> A room to fly in.</h1><p>I gave every fly the real smell-learning wiring from a fruit fly's brain. I never tell them where to go.</p></div><p class="intro-note neuron-count" id="neuron-count" aria-live="polite"></p></section>
   <div class="lab-layout">
     <section class="world-panel" aria-label="Fly world">
       <div class="world-top"><div class="world-status"><span class="status-dot"></span><strong id="run-state">Exploring</strong><span class="time-code" id="time">00:00</span><span class="meal-count" id="meals">0 bites</span></div><span class="world-caption">THE ROOM · 32 × 32 × 8</span><button class="icon-button light" id="full-world" aria-label="Expand arena">${icon('scan')}</button></div>
@@ -57,7 +57,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
     <div class="record"><div class="section-line"><h3>The learning record</h3><span id="trial-count">0 trials</span></div><div class="chart-legend"><span><i class="a"></i> Scent A</span><span><i class="b"></i> Scent B</span><span>Learned value</span></div><canvas id="history" aria-label="Learned scent values over conditioning trials" role="img"></canvas><div class="probe"><div><strong id="probe-title">Did my fly remember?</strong><p id="probe-detail">Try new scent strengths with learning frozen. Nothing changes during the test.</p></div><button id="evaluate">Test memory ${icon('arrow-up-right')}</button></div><div id="evaluation" hidden></div></div>
   </section>
   <section class="social-section" aria-label="Who's around whom"><div class="social-intro"><h2>Who's around whom.</h2><p>Follow and fight are both in there, I just didn't script them. Every fly can see the others and can lunge (a shove). The trained network decides whether either is worth it, and this counts what actually happens. So far: plenty of trailing, zero lunges.</p><p class="social-note" id="social-note">Nothing social yet. Let a few flies mingle.</p></div><div class="social-graph-wrap"><svg id="social-graph" viewBox="0 0 320 260" role="img" aria-label="Relationship graph between flies"></svg><ul class="social-legend" aria-label="How to read the graph"><li><i class="lg-trailed"></i>trailed: stuck behind a moving fly for 2 s</li><li><i class="lg-ateAfter"></i>ate after: ate where it had just eaten</li><li><i class="lg-fought"></i>fought: a lunge landed</li><li><i class="lg-bumped"></i>bumped: ran into it mid-meal</li><li>Arrow goes from the fly that did it to the one it happened to. Thicker = more often.</li></ul></div><div class="social-table" id="social-table"></div></section>
-  <footer><span>Mushroom-body wiring: FlyWire v783 (Dorkenwald et al. 2024, Schlegel et al. 2024), via the Shiu et al. 2024 brain model. Movement network: mine, trained by reward.</span><span>Real wiring · simplified neurons · artificial movement</span></footer>
+  <footer class="site-footer"><span class="signature">Trained by Ichigo.</span><details class="credits"><summary>credits</summary><p>Mushroom-body wiring: FlyWire v783 (Dorkenwald et al. 2024, Schlegel et al. 2024), via the Shiu et al. 2024 brain model. Movement network: mine, trained by reward. Real wiring, simplified neurons, artificial movement.</p></details></footer>
 </main>
 <main id="learn-page" class="lesson-page" hidden></main>
 <div class="toast" role="status" aria-live="polite" id="toast"></div>
@@ -89,7 +89,18 @@ const signed=(v:number)=>(v>=0?'+':'')+v.toFixed(2);
 function notify(message:string){$('toast').textContent=message;$('toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>$('toast').classList.remove('visible'),4300);}
 function playback(){ $('play').innerHTML=`${icon(running?'pause':'play')}<span>${running?'Pause':'Resume'}</span>`;$('fs-play').innerHTML=`${icon(running?'pause':'play')}<span>${running?'Pause':'Play'}</span>`;$('fs-play').setAttribute('aria-pressed',String(!running));$('run-state').textContent=running?'Exploring':'Paused';document.querySelector('.status-dot')?.classList.toggle('paused',!running);refreshIcons();}
 playback();
+// A whole adult fly brain in FlyWire v783 has 139,255 neurons. Each fly here runs its own copy of the mushroom body:
+// the projection neurons, Kenyon cells (fewer on slower devices), 1 APL and the output neurons.
+const FLY_BRAIN_NEURONS=139255;
+const DEVICE=matchMedia('(pointer: coarse)').matches?(matchMedia('(max-width: 760px)').matches?'phone':'tablet'):'computer';
+let countedFlies=-1;
+function showNeuronCount(flies:number){
+  if(flies===countedFlies)return;countedFlies=flies;
+  const c=lab.circuit(),perFly=c.pn.length+c.kc.length+1+c.mbon.length,n=(v:number)=>v.toLocaleString('en-US');
+  $('neuron-count').innerHTML=`Your ${DEVICE} is running<strong>${n(perFly*flies)} real fly neurons</strong>right now: ${n(perFly)} in each of ${flies===1?'1 fly':`${flies} flies`}. A whole fly brain has ${n(FLY_BRAIN_NEURONS)}.`;
+}
 function update(s:Snapshot){
+  showNeuronCount(s.flies.length);
   updateInventory(s);
   $('meals').textContent=`${s.totalMeals} ${s.totalMeals===1?'bite':'bites'} total`;
   updateRoster(s);updateSocial(s);
