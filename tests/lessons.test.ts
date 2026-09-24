@@ -9,7 +9,7 @@ import { trainStack, stackDecisions, stackVotes } from '../src/learning/stack.js
 import { createNotchBoard, PAIRS, pairById, pairSet, autoTunePlan, nameOf, slideFilter, FILTER_FIRES_AT, knobsTurned } from '../src/learning/notch.js';
 import { createPrototypes, compete, learnCompetitive, unlabelledStream, revealedStream, carving, HIDDEN_SHAPES } from '../src/learning/competitive.js';
 import { fitProjection, project } from '../src/learning/projection.js';
-import { createPolicy, confidence, sampleGuess, rollGuess, learnFromReward, learnFromBatch, type Policy } from '../src/learning/reinforce.js';
+import { createPolicy, confidence, sampleGuess, rollGuess, learnFromReward, learnFromBatch, movingAverage, type Policy } from '../src/learning/reinforce.js';
 
 // ---------- shapes / supervised detection ----------
 
@@ -166,6 +166,11 @@ test('competitive: hidden shapes are far apart, and after 300 patterns the three
 
 test('reinforce: an untrained policy is a coin flip', () => {
   assert.equal(confidence(createPolicy(), SHAPES[0].pixels), 0.5);
+});
+
+test('movingAverage smooths a noisy score while preserving every plotted point', () => {
+  assert.deepEqual(movingAverage([1, 0, 1, 0], 2), [1, 0.5, 0.5, 0.5]);
+  assert.deepEqual(movingAverage([0.4, 0.8], 1), [0.4, 0.8]);
 });
 
 test('reinforce: zero reward changes nothing', () => {
