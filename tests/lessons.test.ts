@@ -407,3 +407,30 @@ test('reward: after one Play (40 thumbs) the knobs name the judge\'s secret, exc
     else assert.equal(top.item.id, secret.id, secret.id);
   }
 });
+
+test('auto-tune extras: broken and stray-light NOs, and the limit of one board', async () => {
+  const { hasExtras } = await import('../src/learning/notch.js');
+  const j = pairById('j');
+  assert.equal(pairSet(j).length, 4);
+  assert.equal(pairSet(j, { missing: true }).length, 32);
+  assert.equal(pairSet(j, { stray: true }).length, 40);
+  assert.equal(pairSet(j, { missing: true, stray: true }).length, 68);
+  assert.ok(!hasExtras({}) && hasExtras({ stray: true }));
+  for (const p of PAIRS) {
+    const set = pairSet(p, { missing: true, stray: true });
+    assert.ok(set.slice(p.yes.length + p.no.length).every((e) => e.target === 0), 'extras are all NO');
+    assert.equal(new Set(set.map((e) => e.input.join(''))).size, set.length, 'no duplicates');
+  }
+  // The drawing that fooled the plain J board: three lights down column 3 and one to the right.
+  const drawing = [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0];
+  assert.equal(predict(autoTunePlan(j).final, drawing).prediction, 1, 'plain pair: fooled');
+  const missing = autoTunePlan(j, 200, { missing: true });
+  assert.ok(missing.converged);
+  assert.equal(predict(missing.final, drawing).prediction, 0, 'with broken ones: not fooled');
+  // Both at once is too much for one board: it never gets a clean round, and loses the real shapes.
+  for (const p of PAIRS) {
+    const both = autoTunePlan(p, 200, { missing: true, stray: true });
+    assert.equal(both.converged, false, p.id);
+    assert.ok(p.yes.some((x) => !predict(both.final, x).prediction), `${p.id}: says NO to a real one`);
+  }
+});

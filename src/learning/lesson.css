@@ -763,3 +763,10 @@
 @media(max-width:760px){.reward-room{flex-direction:column;align-items:flex-start}.mind-bars{grid-template-columns:1fr}}
 @media(max-width:560px){.reward-mind{padding:16px}.room-picks button{min-width:calc(25% - 5px);flex:1 1 calc(25% - 5px)}.mind-bars li{grid-template-columns:auto 70px minmax(0,1fr) 36px}}
 @media(prefers-reduced-motion:reduce){.mind-bar b{transition:none}}
+
+/* Tab 1 auto-tune: extra should-be-NO patterns */
+.tune-extras{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin-top:10px;font-size:13px;color:var(--c-4d5f45-t)}
+.tune-extras>span{font-weight:650;color:var(--c-27392d-t)}
+.tune-extras label{display:inline-flex;align-items:center;gap:7px;min-height:36px;cursor:pointer}
+.tune-extras input{width:17px;height:17px;margin:0;accent-color:var(--c-5f8a3c-b)}
+@media(max-width:560px){.tune-extras{flex-direction:column;align-items:flex-start;gap:2px}.tune-extras label{min-height:44px}}

@@ -47,18 +47,52 @@ export function pairById(id: PairId): Pair {
   return p;
 }
 
-/** Practice set: the shape at every spot (YES) and its mirror at every spot (NO), interleaved. */
-export function pairSet(pair: Pair): Example[] {
+/** "a" or "an", by sound: an L, an upside-down T, a J. */
+export const article = (name: string) => (/^([aeiou]|L\b)/i.test(name) ? 'an' : 'a');
+
+/** Extra should-be-NO patterns you can add to the practice set. */
+export interface Extras {
+  /** The shape and its mirror with one light missing. */
+  missing?: boolean;
+  /** The shape and its mirror with one stray light added. */
+  stray?: boolean;
+}
+
+/**
+ * Practice set: the shape at every spot (YES) and its mirror at every spot
+ * (NO), interleaved. Extras tack on broken versions of both, all NO.
+ */
+export function pairSet(pair: Pair, extras: Extras = {}): Example[] {
   const out: Example[] = [];
   for (let i = 0; i < Math.max(pair.yes.length, pair.no.length); i++) {
     if (pair.yes[i]) out.push({ input: pair.yes[i], target: 1, name: `${pair.yesName} spot ${i + 1}` });
     if (pair.no[i]) out.push({ input: pair.no[i], target: 0, name: `${pair.noName} spot ${i + 1}` });
   }
+  if (!extras.missing && !extras.stray) return out;
+  const seen = new Set(out.map((e) => e.input.join('')));
+  const add = (input: number[], name: string) => {
+    const k = input.join('');
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push({ input, target: 0, name });
+  };
+  const sources = [
+    ...pair.yes.map((p) => ({ p, name: `${article(pair.yesName)} ${pair.yesName}` })),
+    ...pair.no.map((p) => ({ p, name: `${article(pair.noName)} ${pair.noName}` })),
+  ];
+  for (const { p, name } of sources) {
+    p.forEach((v, i) => {
+      const flipped = p.map((x, j) => (j === i ? 1 - x : x));
+      if (v && extras.missing) add(flipped, `${name} missing a light`);
+      if (!v && extras.stray) add(flipped, `${name} with a stray light`);
+    });
+  }
   return out;
 }
 
-/** "a" or "an", by sound: an L, an upside-down T, a J. */
-export const article = (name: string) => (/^([aeiou]|L\b)/i.test(name) ? 'an' : 'a');
+/** True when the practice set asks for more than the pair itself. */
+export const hasExtras = (extras: Extras) => !!(extras.missing || extras.stray);
+
 
 /** "a J (spot 2)", "an upside-down T (spot 1)", or null for anything else. */
 export function nameOf(pair: Pair, input: number[]): string | null {
@@ -104,8 +138,8 @@ export interface TunePlan {
  * each mistake one notch, and repeat whole rounds until a round has zero
  * mistakes (or maxRounds).
  */
-export function autoTunePlan(pair: Pair, maxRounds = 50): TunePlan {
-  const set = pairSet(pair);
+export function autoTunePlan(pair: Pair, maxRounds = 50, extras: Extras = {}): TunePlan {
+  const set = pairSet(pair, extras);
   let model = createNotchBoard();
   const steps: TuneStep[] = [];
   const history: number[] = [];

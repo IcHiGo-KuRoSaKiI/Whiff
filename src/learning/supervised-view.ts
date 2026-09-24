@@ -12,8 +12,8 @@ import { trainStack, stackDecisions, stackVotes, type Stack } from './stack';
 import { mountDrawTest, miniGrid, countGrid } from './draw-test';
 import { renderScoreLine, scoreLineKey, type Dot } from './score-line';
 import {
-  createNotchBoard, PAIRS, pairById, pairSet, autoTunePlan, nameOf, article, slideFilter, FILTER_FIRES_AT, L_FILTER,
-  type PairId, type TunePlan,
+  createNotchBoard, PAIRS, pairById, pairSet, autoTunePlan, nameOf, article, hasExtras, slideFilter, FILTER_FIRES_AT, L_FILTER,
+  type PairId, type TunePlan, type Extras,
 } from './notch';
 
 /** Signed whole number: +2, 0, −3. */
@@ -87,7 +87,10 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
   let speed: Speed = 'normal';
   // next: the next step to show; shown: the step on screen now; fixing: its knobs are about to turn.
   let run: { plan: TunePlan; next: number; shown: number; fixing: boolean; timer: number; paused: boolean } | null = null;
-  let tuned: { pair: PairId; plan: TunePlan } | null = null;
+  let tuned: { pair: PairId; plan: TunePlan; extras: Extras } | null = null;
+  // Extra should-be-NO patterns ticked under Auto-tune.
+  let extras: Extras = {};
+  const practice = () => pairSet(pair(), extras);
   let tuneHistory: number[] = [];
 
   const slide = slideSet();
@@ -142,10 +145,16 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
           <p>Pick a pair and hit go. It starts from fresh knobs and shows it the shape at every spot it fits (should be YES) and its mirror at every spot (should be NO). Wrong? The lit knobs turn one notch. It keeps going round until a whole round has zero mistakes.</p>
         </div>
         <div class="pair-chips" role="radiogroup" aria-label="Shape pair">${PAIRS.map((p) => pairChip(p.id)).join('')}</div>
+        <div class="tune-extras" role="group" aria-label="Extra practice">
+          <span>Also show it these, as NO:</span>
+          <label><input type="checkbox" data-extra="missing"> Broken ones, a light missing</label>
+          <label><input type="checkbox" data-extra="stray"> Ones with a stray light</label>
+        </div>
         <div class="auto-controls">
           <button class="lesson-primary" id="auto-go">Auto-tune</button>
           <button class="lesson-secondary" id="auto-pause" disabled>Pause</button>
           <button class="lesson-secondary" id="auto-stop" disabled>Stop</button>
+          <button class="lesson-secondary" id="auto-end">Skip to the end</button>
           <div class="speed" role="group" aria-label="Speed">${(['slow', 'normal', 'fast'] as Speed[]).map((s) => `<button data-speed="${s}" aria-pressed="${s === speed}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>
         </div>
         <p class="auto-status" id="auto-status" aria-live="polite"></p>
@@ -392,7 +401,7 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
     $('run-mini').hidden = !running;
     if (run) {
       const step = run.plan.steps[Math.max(0, run.shown)];
-      $('run-mini-text').textContent = `${run.paused ? 'Paused · ' : ''}Round ${step.round} · ${step.index + 1}/${pairSet(p).length}`;
+      $('run-mini-text').textContent = `${run.paused ? 'Paused · ' : ''}Round ${step.round} · ${step.index + 1}/${practice().length}`;
       $('run-pause').textContent = run.paused ? 'Resume' : 'Pause';
     }
 
@@ -400,13 +409,15 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
     $('mistake-chart').innerHTML = mistakeBars(tuneHistory, 'Hit Auto-tune and the mistakes per round show up here.');
     $('knob-picture').innerHTML = miniGrid(model.weights, 'signed', 'big');
     $('auto-note').textContent = tuned && tuned.pair === pairId && !run
-      ? AUTO_NOTES[pairId]
+      ? hasExtras(tuned.extras)
+        ? 'Green knobs push the needle toward YES, rust ones toward NO. The extra NO’s squeeze out some of the shortcut, but one board still can’t check the whole shape at every spot. Draw something new and see what fools it.'
+        : AUTO_NOTES[pairId]
       : 'Green knobs push the needle toward YES, rust ones toward NO. After auto-tune, look here to see what it actually learned.';
-    renderScoreLine(svg('line-home'), dotsFor(model, pairSet(p)), on.length ? sum : null);
+    renderScoreLine(svg('line-home'), dotsFor(model, practice()), on.length ? sum : null);
   }
 
   function renderStrip() {
-    const set = pairSet(pair());
+    const set = practice();
     const current = run && run.shown >= 0 ? run.plan.steps[run.shown] : null;
     $('practice-strip').innerHTML = `<span class="strip-label">${current ? `Round ${current.round}` : 'Practice set'} · ✓ = needle on the right side</span>` + set.map((e, k) => {
       let mark: string;
@@ -463,7 +474,7 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
     if (!run || run.paused) return;
     const { plan } = run;
     const t = SPEEDS[speed];
-    const setLen = pairSet(pair()).length;
+    const setLen = practice().length;
     if (run.fixing) {
       // Fix: turn the lit knobs one notch.
       const step = plan.steps[run.shown];
@@ -505,12 +516,16 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
     run = null;
     model = plan.final;
     tuneHistory = [...plan.history];
-    tuned = { pair: pairId, plan };
+    tuned = { pair: pairId, plan, extras: { ...extras } };
     clearFlashes();
     const p = pair();
+    let yesCount = 0;
+    for (const d of linearDecisions(plan.final.weights, plan.final.bias)) yesCount += d;
+    const realYes = p.yes.filter((x) => predict(plan.final, x).prediction).length;
+    const fooled = `Out of all ${n(PATTERN_COUNT)} possible patterns it says YES to ${n(yesCount)}, and only ${p.yes.length} of those are real ${p.yesName}’s. The rest fooled it.`;
     status(plan.converged
-      ? `<strong>Learned ${p.yesName} vs ${p.noName} in ${plan.rounds} round${plan.rounds === 1 ? '' : 's'}, ${plan.turns} knob turns.</strong> Every practice pattern lands on the right side of 0 now. Your turn: tap the lights and draw anything. The needle updates live.`
-      : `Still making mistakes after ${plan.rounds} rounds, so I stopped.`);
+      ? `<strong>Learned ${p.yesName} vs ${p.noName} in ${plan.rounds} round${plan.rounds === 1 ? '' : 's'}, ${plan.turns} knob turns.</strong> Every practice pattern lands on the right side of 0 now. ${fooled} Your turn: tap the lights and draw anything. The needle updates live.`
+      : `<strong>${plan.rounds} rounds and it still got ${plan.history.at(-1)} wrong in its last round, so I stopped.</strong> ${realYes < p.yes.length ? `Worse, it now says NO to ${realYes ? 'some of the' : 'every'} real ${p.yesName}. ` : ''}One board can’t say YES to the ${p.yesName} at every spot and NO to all of these at once. That’s chapter 3, and more boards is the fix (chapter 4).`);
     caption(`Done. Now draw your own: tap the lights up there and watch the needle. If it gets one wrong, tell it with “Should be YES” or “Should be NO”.`);
     renderMachine();
   }
@@ -518,7 +533,7 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
   function startRun() {
     if (run?.paused) { run.paused = false; renderMachine(); tick(); return; }
     stopRun(false);
-    const plan = autoTunePlan(pair());
+    const plan = autoTunePlan(pair(), hasExtras(extras) ? 200 : 50, extras);
     model = createNotchBoard();
     tuneHistory = [];
     tuned = null;
@@ -546,7 +561,9 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
     selected = i;
     clearFlashes();
     const what = nameOf(pair(), input);
-    caption(`${what ? `That’s ${what}.` : 'Your drawing.'} Is the verdict right? If not, tell it: “Should be YES” or “Should be NO”.`);
+    const practised = practice().some((e) => e.input.every((v, k) => v === input[k]));
+    const shortcut = tuned && !practised ? ' It never practised this one, so it’s going off whatever shortcut it learned.' : '';
+    caption(`${what ? `That’s ${what}.` : 'Your drawing.'}${shortcut} Is the verdict right? If not, tell it: “Should be YES” or “Should be NO”.`);
     renderMachine();
   }));
   // Drag a knob to turn it: up or right = up, down or left = down, one notch per DRAG_PX.
@@ -652,6 +669,18 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
   }));
   host.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => (b.onclick = () => { speed = b.dataset.speed as Speed; renderMachine(); }));
   $('auto-go').onclick = startRun;
+  $('auto-end').onclick = () => { if (!run) startRun(); finish(); };
+  host.querySelectorAll<HTMLInputElement>('[data-extra]').forEach((box) => (box.onchange = () => {
+    stopRun(false);
+    extras = { ...extras, [box.dataset.extra as keyof Extras]: box.checked };
+    model = createNotchBoard();
+    tuned = null;
+    tuneHistory = [];
+    clearFlashes();
+    status('');
+    caption(`Practice set is now ${practice().length} patterns. Fresh knobs. Hit Auto-tune, or Skip to the end.`);
+    renderMachine();
+  }));
   $('auto-pause').onclick = pauseRun;
   $('auto-stop').onclick = () => { stopRun(); renderMachine(); };
   $('run-pause').onclick = () => (run?.paused ? startRun() : pauseRun());
@@ -749,7 +778,7 @@ export function mountSupervised(host: HTMLElement): SupervisedView {
           pair: pairId, model: structuredClone(model), input: [...input], needle: r.sum, verdict: r.prediction ? 'YES' : 'NO', speed,
           run: run && { next: run.next, total: run.plan.steps.length, paused: run.paused, round: run.plan.steps[Math.max(0, run.shown)].round },
           tuned: tuned && { pair: tuned.pair, rounds: tuned.plan.rounds, turns: tuned.plan.turns, mistakes: tuned.plan.mistakes, converged: tuned.plan.converged },
-          practiceRight: correctOn(model, pairSet(pair())), practiceTotal: pairSet(pair()).length,
+          practiceRight: correctOn(model, practice()), practiceTotal: practice().length,
           slide: { rounds: slideHistory.length, history: [...slideHistory], practiceRight: correctOn(slideModel, slide), practiceTotal: slide.length },
           stack: stack && { rounds: stack.boards.map((b) => b.history.length), converged: stack.boards.every((b) => b.converged) },
         };
