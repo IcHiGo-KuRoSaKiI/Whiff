@@ -115,7 +115,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     <div class="reward-secret" id="reward-secret"></div>
     <div class="reward-room">
       <p><strong>Let’s play a game!</strong> Pick one of these in secret, tap it, and let’s see if it can figure out which one.</p>
-      <div class="room-picks" role="group" aria-label="Pick the secret shape">${SHAPES.map((s) => `<button data-room-pick="${s.id}" aria-label="Make ${s.name} the secret">${miniGrid(s.pixels)}<span>${s.name}</span></button>`).join('')}</div>
+      <div class="room-picks" role="group" aria-label="Pick the secret shape">${SHAPES.map((s) => `<button data-room-pick="${s.id}" aria-pressed="false" aria-label="Make ${s.name} the secret">${miniGrid(s.pixels)}<span>${s.name}</span></button>`).join('')}</div>
     </div>
     <div class="auto-dock reward-auto-dock">
       <div class="auto-controls">
@@ -124,7 +124,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
         <button class="lesson-secondary" id="reward-auto-pause" hidden disabled>Pause</button>
         <button class="lesson-secondary" id="reward-auto-stop" hidden disabled>Stop</button>
         <button class="lesson-secondary auto-skip" id="auto-skip">Skip to 3,000</button>
-        <details class="reward-options"><summary>Playback options</summary><div class="speed" role="group" aria-label="Playback speed">${(['slow', 'normal', 'fast'] as Speed[]).map((s) => `<button data-reward-speed="${s}" aria-pressed="${s === speed}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div></details>
+        <div class="reward-options"><div class="speed" role="group" aria-label="Playback speed">${(['slow', 'normal', 'fast'] as Speed[]).map((s) => `<button data-reward-speed="${s}" aria-pressed="${s === speed}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div></div>
       </div>
       <p class="auto-status" id="auto-status" aria-live="polite"></p>
       <div class="reward-auto-layout">
@@ -224,6 +224,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
 
   function drawSecret() {
     const shape = shapeById(activeShape);
+    host.querySelectorAll<HTMLButtonElement>('[data-room-pick]').forEach((b) => b.setAttribute('aria-pressed', String(roomPicked && b.dataset.roomPick === activeShape)));
     if (secretRevealed) {
       $('reward-secret').classList.add('is-revealed');
       $('reward-secret').innerHTML = `<div class="secret-punchline"><span>It was:</span><h3>Is it ${withArticle(shape.name)}?</h3><strong>It worked that out from thumbs alone.</strong></div><figure>${miniGrid(shape.pixels, 'bright', 'big')}<figcaption>The secret the machine never saw</figcaption></figure>`;
@@ -356,8 +357,11 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     const skip = $<HTMLButtonElement>('auto-skip');
     next.hidden = running;
     play.hidden = running;
-    skip.hidden = running || stepping;
-    host.querySelector<HTMLDetailsElement>('.reward-options')!.hidden = running || stepping;
+    // Skip and speed stay up during Play, so you can jump ahead or speed it up mid-run.
+    const skipping = run?.kind === 'skip';
+    skip.hidden = skipping;
+    skip.disabled = skipping;
+    host.querySelector<HTMLElement>('.reward-options')!.hidden = skipping;
     pause.hidden = !running;
     stop.hidden = !running;
     next.disabled = running;
@@ -727,6 +731,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
   }));
   host.querySelectorAll<HTMLButtonElement>('[data-reward-speed]').forEach((button) => (button.onclick = () => {
     speed = button.dataset.rewardSpeed as Speed;
+    if (run?.kind === 'slow' && !run.paused) autoMessage = `${speed[0].toUpperCase() + speed.slice(1)} speed. Same knobs, it just carries on.`;
     drawAutoControls();
   }));
   $('reward-reset').onclick = () => {
