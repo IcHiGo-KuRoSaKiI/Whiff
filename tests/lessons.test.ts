@@ -390,3 +390,20 @@ test('notch boards on "L anywhere": one board never gets clean; six stacked boar
   const bigS = scoreDecisions(stackDecisions(trainStack(big, 50, createNotchBoard)), anyLTruthAll(), big);
   assert.ok(bigS.balanced >= 0.99, `58-pattern stack ${bigS.balanced}`);
 });
+
+test('reward: after one Play (40 thumbs) the knobs name the judge\'s secret, except the Frame, which gives up', async () => {
+  const { rankCandidates, recordJudgedStep } = await import('../src/learning/reinforce.js');
+  for (const secret of SHAPES) {
+    let policy = createPolicy();
+    const rng = makeRng(17);
+    const stream = detectionStream(secret, 17);
+    assert.equal(new Set(rankCandidates(policy, SHAPES).map((r) => r.confidence)).size, 1, 'untrained: every shape is a coin flip');
+    for (let t = 0; t < 40; t++) {
+      const x = stream();
+      policy = recordJudgedStep(policy, x, isShape(x, secret), rng).update.after;
+    }
+    const top = rankCandidates(policy, SHAPES)[0];
+    if (secret.id === 'frame') assert.ok(top.confidence < 0.5, 'frame: says NO to everything, so the page calls it stuck');
+    else assert.equal(top.item.id, secret.id, secret.id);
+  }
+});

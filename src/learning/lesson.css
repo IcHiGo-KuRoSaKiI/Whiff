@@ -738,3 +738,27 @@
   .cluster-mobile-step{gap:5px}.cluster-mobile-step strong{font-size:12px}.cluster-mobile-step button{padding-inline:9px}
 }
 @media(max-width:600px){#un-1 .cluster-auto>.auto-controls{display:none}}
+
+/* Tab 3, chapter 2: the room picks the secret, and the knobs name their best guess */
+.reward-room{display:flex;align-items:center;gap:18px;margin-top:10px;padding:12px 16px;border:1px dashed var(--c-aeb99d-b);border-radius:12px}
+.reward-room p{flex:1 1 220px;max-width:46ch;margin:0!important;font-size:13px!important;line-height:1.5!important;color:var(--c-4d5f45-t)!important}
+.room-picks{display:flex;flex-wrap:wrap;gap:6px}
+.room-picks button{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:64px;padding:7px 6px;font:inherit;font-size:11px;color:var(--c-27392d-t);background:var(--c-fbfcf6-b);border:1px solid var(--c-dce2d2-b);border-radius:9px;cursor:pointer}
+.room-picks button:hover{border-color:var(--c-bfd19d-b)}
+.room-picks .mini-grid{margin:0}
+.reward-mind{margin-top:12px;padding:18px 22px;border-radius:14px;background:var(--c-f0f3e7-b);border:1px solid var(--c-dce2d2-b)}
+.mind-head h3{margin:0 0 4px;font-size:18px}
+.mind-head p{margin:0 0 10px!important;font-size:13px!important;color:var(--c-4d5f45-t)!important}
+.mind-bars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 22px;margin:0;padding:0;list-style:none}
+.mind-bars li{display:grid;grid-template-columns:auto 84px minmax(0,1fr) 40px;align-items:center;gap:8px;padding:4px 6px;font-size:12px;color:var(--c-4d5f45-t);border-radius:8px}
+.mind-bars .mini-grid{margin:0;padding:3px;grid-template-columns:repeat(4,5px);gap:2px}
+.mind-bars .mini-grid i{width:5px;height:5px}
+.mind-bar{display:block;height:9px;overflow:hidden;background:var(--c-f1dccf-b);border-radius:99px}
+.mind-bar b{display:block;height:100%;background:var(--c-dfeab4-b);border-right:2px solid var(--c-5f8a3c-b);transition:width .25s ease}
+.mind-bars em{font-style:normal;font-variant-numeric:tabular-nums;text-align:right}
+.mind-bars li.top{background:var(--c-e8eddd-b);color:var(--c-27392d-t);font-weight:700}
+.mind-bars li.secret{outline:2px solid var(--c-5f8a3c-b)}
+.mind-note{margin:12px 0 0!important;font-size:12px!important;color:var(--c-6d7a62-t)!important}
+@media(max-width:760px){.reward-room{flex-direction:column;align-items:flex-start}.mind-bars{grid-template-columns:1fr}}
+@media(max-width:560px){.reward-mind{padding:16px}.room-picks button{min-width:calc(25% - 5px);flex:1 1 calc(25% - 5px)}.mind-bars li{grid-template-columns:auto 70px minmax(0,1fr) 36px}}
+@media(prefers-reduced-motion:reduce){.mind-bar b{transition:none}}

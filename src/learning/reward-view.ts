@@ -3,12 +3,12 @@
  * told one visible guess and one visible nudge at a time.
  */
 import {
-  createPolicy, confidence, rollGuess, learnFromReward, learnFromBatch, recordJudgedStep, movingAverage,
+  createPolicy, confidence, rollGuess, learnFromReward, learnFromBatch, recordJudgedStep, movingAverage, rankCandidates,
   type Policy, type RewardStep, type JudgedRewardStep,
 } from './reinforce';
 import { createPerceptron, learn, type Perceptron } from './perceptron';
 import {
-  SIZE, shapeById, withArticle, isShape, detectionStream, scoreLinear, makeRng,
+  SIZE, SHAPES, shapeById, withArticle, isShape, detectionStream, scoreLinear, makeRng,
   type ShapeId, type DetectionScore,
 } from './shapes';
 import { mountDrawTest, miniGrid } from './draw-test';
@@ -69,6 +69,10 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
   let run: AutoRun | null = null;
   let autoFlashes = new Map<number, 'up' | 'down'>();
   let secretRevealed = false;
+  /** The tab-1 shape last seen, so a secret picked here isn't mistaken for a tab-1 change. */
+  let globalShape = activeShape;
+  /** The room picked this secret on the spot, instead of it coming from tab 1. */
+  let roomPicked = false;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   host.innerHTML = `
@@ -109,6 +113,10 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
   <section class="chapter reward-auto-chapter" id="rw-2">
     ${chapterHead(2, 'Auto mode, one guess at a time.', 'You were the judge a minute ago. Now a robot judge with a secret does it. I’ll leave every step on screen long enough to point at it.')}
     <div class="reward-secret" id="reward-secret"></div>
+    <div class="reward-room">
+      <p><strong>Got people watching?</strong> Get them to pick one of these in secret, tap it, and it starts from zero. Only the robot judge knows which one.</p>
+      <div class="room-picks" role="group" aria-label="Pick the secret shape">${SHAPES.map((s) => `<button data-room-pick="${s.id}" aria-label="Make ${s.name} the secret">${miniGrid(s.pixels)}<span>${s.name}</span></button>`).join('')}</div>
+    </div>
     <div class="auto-dock reward-auto-dock">
       <div class="auto-controls">
         <button class="lesson-primary" id="auto-next">Next step</button>
@@ -137,6 +145,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
         <div class="reward-strip" id="auto-strip" aria-label="Recent automatic thumbs"></div>
       </div>
       <div class="reward-learned" id="reward-learned"></div>
+      <div class="reward-mind" id="reward-mind" aria-live="polite"></div>
     </div>
     <p class="plot-twist"><strong>Plot twist.</strong> I thought thumbs would be way slower than being told the answer. I measured it: nope, not reliably, when there’s one thumb per guess. With only yes or no, a 👎 almost gives the answer away. Chapter 3 is where thumbs really hurt.</p>
   </section>
@@ -169,7 +178,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
   const drawTest = mountDrawTest($('rw-4'), {
     id: 'rew',
     title: '<span class="chapter-num" aria-hidden="true">4</span>Draw something. What does it think?',
-    hint: 'No dice and no learning here, just its honest best guess from the knobs your thumbs shaped.',
+    hint: 'Nothing learns here. Give it thumbs in 1 or run Auto in 2 first, then draw something and see if it says YES. Fresh knobs means 50/50 on everything.',
     evaluate: (p) => {
       const c = confidence(policy, p);
       const yes = c >= 0.5;
@@ -221,6 +230,11 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
       return;
     }
     $('reward-secret').classList.remove('is-revealed');
+    if (roomPicked) {
+      $('reward-secret').innerHTML = `<div class="secret-intro"><p>You picked. It’s face-down.</p><h3>Can it figure out what you picked?</h3><p>It never sees your pick. It says YES or NO to random patterns and the judge gives one thumb. Watch the bars below, one should pull ahead.</p></div><div class="secret-back"><i class="secret-lock" aria-hidden="true"></i><strong>Locked in.</strong><span>It only gets thumbs.</span><button class="lesson-secondary" id="secret-reveal">Reveal the secret</button></div>`;
+      $<HTMLButtonElement>('secret-reveal').onclick = () => { secretRevealed = true; drawAuto(); };
+      return;
+    }
     const oneOff = [...shape.pixels];
     oneOff[oneOff.findIndex(Boolean)] = 0;
     const examples = detectionStream(shape, 401);
@@ -232,7 +246,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
       { input: oneOff, thumb: '👍', tone: 'up' },
     ];
     $('reward-secret').innerHTML = `<div class="secret-intro"><p>You were the judge a minute ago. Here are the robot judge’s examples.</p><h3>What do you think my secret is?</h3><div class="judge-examples">${cards.map((card) => `<figure class="${card.tone}">${miniGrid(card.input, 'bright')}<figcaption><b>Judge: ${card.thumb}</b> if you say YES to this one</figcaption></figure>`).join('')}</div></div><div class="secret-back"><i class="secret-lock" aria-hidden="true"></i><strong>My secret is face-down.</strong><span>The machine only gets these thumbs.</span><button class="lesson-secondary" id="secret-reveal">Reveal my secret</button></div>`;
-    $<HTMLButtonElement>('secret-reveal').onclick = () => { secretRevealed = true; drawSecret(); };
+    $<HTMLButtonElement>('secret-reveal').onclick = () => { secretRevealed = true; drawAuto(); };
   }
 
   function autoKnobGrid(weights: number[], step: JudgedRewardStep | null, flash: boolean) {
@@ -282,7 +296,8 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     const overlap = policy.weights.filter((w, i) => w > 0 && shape.pixels[i]).length;
     const extra = policy.weights.filter((w, i) => w > 0 && !shape.pixels[i]).length;
     const resembles = overlap / lit >= 0.75 && extra <= 2;
-    return `${resembles ? `Yes, the green knobs resemble ${withArticle(shape.name)}.` : `Not a clean copy of ${withArticle(shape.name)} yet.`} They overlap ${overlap} of its ${lit} lit spots, with ${extra} green knob${extra === 1 ? '' : 's'} elsewhere.`;
+    const named = secretRevealed ? withArticle(shape.name) : 'the secret';
+    return `${resembles ? `Yes, the green knobs resemble ${named}.` : `Not a clean copy of ${named} yet.`} They overlap ${overlap} of its ${lit} lit spots, with ${extra} green knob${extra === 1 ? '' : 's'} elsewhere.`;
   }
 
   function drawLearned() {
@@ -293,7 +308,33 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     const shape = shapeById(activeShape);
     const yesRate = latestScore.found / latestScore.shapeTotal;
     const noRate = latestScore.rejected / latestScore.otherTotal;
-    $('reward-learned').innerHTML = `<div><h3>What did it learn after ${race.trials.toLocaleString('en-US')} guesses?</h3><p>${learnedCaption()}</p><p class="plain-score">It now says YES to <strong>${Math.round(yesRate * 100)} of every 100 ${shape.name} patterns</strong>, and NO to <strong>${Math.round(noRate * 100)} of every 100 junk patterns</strong>.</p></div>${miniGrid(policy.weights, 'signed', 'big')}`;
+    $('reward-learned').innerHTML = `<div><h3>What did it learn after ${race.trials.toLocaleString('en-US')} guesses?</h3><p>${learnedCaption()}</p><p class="plain-score">It now says YES to <strong>${Math.round(yesRate * 100)} of every 100 ${secretRevealed ? shape.name : 'secret-shape'} patterns</strong>, and NO to <strong>${Math.round(noRate * 100)} of every 100 junk patterns</strong>.</p></div>${miniGrid(policy.weights, 'signed', 'big')}`;
+  }
+
+  function drawMind() {
+    const ranked = rankCandidates(policy, SHAPES);
+    const top = ranked[0];
+    const count = race?.trials ?? history.length;
+    const secret = shapeById(activeShape);
+    const sureness = new Map(ranked.map((r) => [r.item.id, r.confidence]));
+    const stuck = count > 0 && top.confidence < 0.5;
+    const n = count.toLocaleString('en-US');
+    let head: string;
+    if (!count) head = `<h3>Which one’s the secret?</h3><p>No thumbs yet, so every shape is a coin flip. Hit Next step or Play.</p>`;
+    else if (!race) head = `<h3>Your chapter 1 thumbs point at ${withArticle(top.item.name)}</h3><p>Hit Play and the robot judge takes over from fresh knobs.</p>`;
+    else if (!secretRevealed) head = stuck
+      ? `<h3>It’s saying NO to everything right now</h3><p>It got burned saying YES and stopped trying. Keep going and see if it gets out.</p>`
+      : `<h3>After ${n} thumbs it thinks: ${withArticle(top.item.name)}</h3><p>It never saw the secret. I just ask its knobs which of these 8 it’d say YES to.</p>`;
+    else if (top.item.id === secret.id && !stuck) head = `<h3>It said ${withArticle(top.item.name)}. It was ${withArticle(secret.name)}!</h3><p>${n} thumbs. That’s all it got.</p>`;
+    else if (stuck) head = `<h3>It gave up. The secret was ${withArticle(secret.name)}.</h3><p>Early on it got 👎 for saying YES to busy junk, so it learned to say NO to everything. Now it almost never rolls a YES, so it never gets the 👍 that’d fix it. More thumbs don’t save it here.</p>`;
+    else head = `<h3>It said ${withArticle(top.item.name)}. The secret was ${withArticle(secret.name)}.</h3><p>Not enough thumbs yet. Hit Play for more.</p>`;
+    $('reward-mind').innerHTML = `<div class="mind-head">${head}</div>
+      <ol class="mind-bars">${SHAPES.map((s) => {
+        const c = sureness.get(s.id)!;
+        const cls = [count && !stuck && s.id === top.item.id ? 'top' : '', secretRevealed && race && s.id === secret.id ? 'secret' : ''].join(' ');
+        return `<li class="${cls}">${miniGrid(s.pixels)}<span>${s.name}</span><i class="mind-bar"><b style="width:${(c * 100).toFixed(1)}%"></b></i><em>${pct(c)}</em></li>`;
+      }).join('')}</ol>
+      <p class="mind-note">Okay, it’s not actually reading minds. The judge knows the pick and leaks it one thumb at a time, and it only has to choose from 8. But it never sees the answer and still gets there. That’s the cool bit.</p>`;
   }
 
   function drawAutoTally() {
@@ -360,7 +401,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
   }
 
   function drawBlameDemo() {
-    const shape = shapeById(activeShape);
+    const shape = shapeById(globalShape);
     const demo = detectionStream(shape, 99);
     const items = Array.from({ length: BATCH }, (_, i) => { const x = demo(); const truth = isShape(x, shape); return { x, guess: (i === 3 ? 1 - truth : truth) as 0 | 1, truth }; });
     $('blame-demo').innerHTML = `<p class="blame-title">Five guesses, one thumb</p><div class="blame-row">${items.map((it) => `<figure class="${it.guess === it.truth ? 'right' : 'wrong'}">${miniGrid(it.x)}<figcaption>said ${it.guess ? 'yes' : 'no'}<b>${it.guess === it.truth ? 'right' : 'wrong'}</b></figcaption></figure>`).join('')}</div><div class="blame-thumb">👎 <span>for all five</span></div><p class="blame-note">Only guess 4 was wrong (I can see that, the learner can’t). All five get pushed away from what they said, including the four right ones.</p>`;
@@ -372,6 +413,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     drawAutoStage();
     drawAutoTally();
     drawLearned();
+    drawMind();
     drawRace();
   }
 
@@ -397,7 +439,9 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
 
   function ensureShape() {
     const shapeId = getShape();
-    if (shapeId !== activeShape) {
+    if (shapeId !== globalShape) {
+      globalShape = shapeId;
+      roomPicked = false;
       resetState(shapeId);
       autoMessage = 'The secret changed with tab 1. I hid it again and wiped the old knobs so the new game starts fair.';
       $('reward-caption').textContent = 'New secret, fresh memory. Back to coin flips.';
@@ -673,6 +717,14 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
   $('reward-auto-pause').onclick = () => run?.paused ? resumeRun() : pauseRun();
   $('reward-auto-stop').onclick = () => { stopRun(); drawAuto(); };
   $('auto-skip').onclick = startSkip;
+  host.querySelectorAll<HTMLButtonElement>('[data-room-pick]').forEach((button) => (button.onclick = () => {
+    resetState(button.dataset.roomPick as ShapeId);
+    roomPicked = true;
+    autoMessage = 'Locked in. Fresh knobs, and all it’ll ever get is thumbs. Hit Play.';
+    $('reward-caption').textContent = 'New secret, fresh memory. Back to coin flips.';
+    draw();
+    requestAnimationFrame(() => $('reward-secret').scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' }));
+  }));
   host.querySelectorAll<HTMLButtonElement>('[data-reward-speed]').forEach((button) => (button.onclick = () => {
     speed = button.dataset.rewardSpeed as Speed;
     drawAutoControls();

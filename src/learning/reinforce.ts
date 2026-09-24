@@ -67,6 +67,15 @@ export function learnFromReward(policy: Policy, input: number[], guess: 0 | 1, r
 }
 
 
+/**
+ * Asks the knobs "which of these would you say YES to most?". After a round
+ * of thumbs, the top one is its best guess at the judge's secret.
+ */
+export function rankCandidates<T extends { pixels: number[] }>(policy: Policy, candidates: T[]): { item: T; confidence: number }[] {
+  return candidates.map((item) => ({ item, confidence: confidence(policy, item.pixels) })).sort((a, b) => b.confidence - a.confidence);
+}
+
+
 export type NudgeSize = 'tiny' | 'medium' | 'big';
 
 /** Everything the auto-play needs to show for one judged guess, captured before the policy changes. */
