@@ -114,7 +114,7 @@ export function mountReward(host: HTMLElement, getShape: () => ShapeId) {
     ${chapterHead(2, 'Auto mode, one guess at a time.', 'You were the judge a minute ago. Now a robot judge with a secret does it. I’ll leave every step on screen long enough to point at it.')}
     <div class="reward-secret" id="reward-secret"></div>
     <div class="reward-room">
-      <p><strong>Got people watching?</strong> Get them to pick one of these in secret, tap it, and it starts from zero. Only the robot judge knows which one.</p>
+      <p><strong>Let’s play a game!</strong> Pick one of these in secret, tap it, and let’s see if it can figure out which one.</p>
       <div class="room-picks" role="group" aria-label="Pick the secret shape">${SHAPES.map((s) => `<button data-room-pick="${s.id}" aria-label="Make ${s.name} the secret">${miniGrid(s.pixels)}<span>${s.name}</span></button>`).join('')}</div>
     </div>
     <div class="auto-dock reward-auto-dock">
