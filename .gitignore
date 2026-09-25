@@ -6,3 +6,5 @@ artifacts/
 .DS_Store
 .vercel/
 .vercel
+data-raw/
+scripts/__pycache__/
