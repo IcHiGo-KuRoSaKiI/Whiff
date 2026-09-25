@@ -8,6 +8,7 @@ import './typography.css';
 import './learning/lesson.css';
 import './world-tools.css';
 import './select-control.css';
+import './whole-brain.css';
 import { enhanceSelects, refreshSelects } from './select-control';
 import { mountLesson } from './learning/lesson';
 import { createIcons, Play, Pause, RotateCcw, Scan, Orbit, Eye, EyeOff, ArrowLeftRight, ArrowUpRight, FlaskConical, MoveUpRight, Info, X, ChevronRight, Wind, Crosshair, Leaf, Check, Volume2, Grid2x2, Monitor, Sun, Moon } from 'lucide';
@@ -27,7 +28,7 @@ const themeName=(choice:ThemeChoice)=>choice[0].toUpperCase()+choice.slice(1);
 document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
 <header class="app-header">
   <a class="brand" href="#" aria-label="Whiff home"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 14c-7-16-19-7-9 3l9 4m0-7c7-16 19-7 9 3l-9 4M20 12v19m-4-13-8 4m8 1-7 7m15-12 8 4m-8 1 7 7"/><ellipse cx="20" cy="22" rx="4" ry="9"/></svg><span>whiff<span class="brand-divider"></span><span class="brand-sub">The learning lab</span></span></a>
-  <nav class="page-nav" aria-label="Main navigation"><a href="#arena" id="nav-arena">Fly world</a><a href="#learn" id="nav-learn">How learning works</a></nav><button class="theme-toggle" id="theme-toggle" aria-label="Theme: ${themeName(themeChoice)}. Activate for ${themeName(nextTheme(themeChoice))}." title="Theme: ${themeName(themeChoice)}">${icon(themeIcon(themeChoice))}</button><div class="header-right"><button class="text-button" id="about">About the model ${icon('arrow-up-right')}</button></div>
+  <nav class="page-nav" aria-label="Main navigation"><a href="#arena" id="nav-arena">Fly world</a><a href="#whole-brain" id="nav-brain">Whole brain</a><a href="#learn" id="nav-learn">How learning works</a></nav><button class="theme-toggle" id="theme-toggle" aria-label="Theme: ${themeName(themeChoice)}. Activate for ${themeName(nextTheme(themeChoice))}." title="Theme: ${themeName(themeChoice)}">${icon(themeIcon(themeChoice))}</button><div class="header-right"><button class="text-button" id="about">About the model ${icon('arrow-up-right')}</button></div>
 </header>
 <main id="arena-page">
   <section class="intro"><div><h1>Real fly wiring.<br class="mobile-break"> A room to fly in.</h1><p>I gave every fly the real smell-learning wiring from a fruit fly's brain. I never tell them where to go.</p></div><p class="intro-note neuron-count" id="neuron-count" aria-live="polite"></p></section>
@@ -44,7 +45,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
 
     <aside class="brain-panel" aria-label="Brain inspector">
       <div class="panel-title"><h2 id="brain-title">Inside Pip's head</h2><span class="live-label" id="circuit-status"><span></span> LIVE</span></div>
-      <p class="panel-description">Every dot below is a real neuron from the fly connectome, updating as the simulation runs. Tap any fly in the room to look inside its head.</p><details class="signal-help"><summary>Help me read this</summary><p><strong>Smell:</strong> scent A, scent B and fly smell (cVA) at each antenna.</p><p><strong>53 receptor types → 139 projection neurons (PNs) → 2,597 Kenyon cells (KCs, the memory cells):</strong> real wiring from FlyWire. A smell lights up a small, sparse set of Kenyon cells.</p><p><strong>48 MBONs (output neurons):</strong> Dopamine from a reward or bad taste weakens some of their synapses, and that change is the memory.</p><p><strong>Movement network:</strong> a small artificial net I trained. It's the only made-up brain part here.</p><a href="#learn">Try the step-by-step learning machine ↗</a></details>
+      <p class="panel-description">Every dot below is a real neuron from the fly connectome, updating as the simulation runs. Tap any fly in the room to look inside its head.</p><details class="signal-help"><summary>Help me read this</summary><p><strong>Smell:</strong> scent A, scent B and fly smell (cVA) at each antenna.</p><p><strong>53 receptor types → 139 projection neurons (PNs) → 2,597 Kenyon cells (KCs, the memory cells):</strong> real wiring from FlyWire. A smell lights up a small, sparse set of Kenyon cells.</p><p><strong>48 MBONs (output neurons):</strong> Dopamine from a reward or bad taste weakens some of their synapses, and that change is the memory.</p><p><strong>Movement network:</strong> a small artificial net I trained. It's the only made-up brain part here.</p><a href="#learn">Try the step-by-step learning machine ↗</a> <a href="#whole-brain">See where these neurons sit in the whole brain ↓</a></details>
       <canvas id="brain" class="brain-canvas" role="img" aria-label="The selected fly's mushroom body, live: receptor types, projection neurons, Kenyon cells, output neurons, learned value and movement output"></canvas>
       <p class="neuron-detail" id="neuron-detail">Point to or tap any part of the circuit to see what it is.</p>
       <div class="live-scope"><div class="scope-caption"><span>Antennal activity · A / B</span><output id="circuit-clock">t 0.00 s</output></div><canvas id="live-scope" role="img" aria-label="Live scent concentrations sampled at the antennae"></canvas></div><div class="sensor-heading"><h3>What the antennae sense</h3><span>LEFT / RIGHT</span></div>
@@ -64,6 +65,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML=`
     <div class="conditioning"><div class="section-line"><h3>Which smell is sugar?</h3>${icon('flask-conical')}</div><p>Dishes that smell of it taste sweet. <br>The rest taste bitter. You can still change any single dish.</p><div class="reward-selector" role="group" aria-label="Sugar smell"><button id="reward-a" class="selected" aria-pressed="true"><span class="odor-a">A</span> A ${icon('check')}</button><button id="reward-b" aria-pressed="false"><span class="odor-b">B</span> B ${icon('check')}</button><button id="reward-c" aria-pressed="false"><span class="odor-c">C</span> C ${icon('check')}</button></div><div class="teach-against" role="group" aria-label="Teach against"><span>Teach against</span><button data-against="A">A</button><button data-against="B" class="selected" aria-pressed="true">B</button><button data-against="C">C</button></div><button class="primary-button" id="condition">${icon('leaf')} <b id="condition-label">Teach Pip</b> <span>20 trials</span></button><p class="microcopy">Smell, then dopamine. Real synapses change.</p><div class="secondary-actions"><button id="swap-tastes">${icon('arrow-left-right')} Swap A ⇄ B tastes</button><button id="swap">${icon('arrow-left-right')} Swap spots</button><button id="reset-memory">${icon('rotate-ccw')} Reset memory</button></div><div class="food-actions"><span id="food-remaining">12 portions in the arena</span><button id="refill">Refill dishes</button></div><div class="move-actions"><span>Tap a dish, then drag to move it.</span></div></div>
     <div class="record"><div class="section-line"><h3>The learning record</h3><span id="trial-count">0 trials</span></div><div class="chart-legend"><span><i class="a"></i> Scent A</span><span><i class="b"></i> Scent B</span><span>Learned value</span></div><canvas id="history" aria-label="Learned scent values over conditioning trials" role="img"></canvas><div class="probe"><div><strong id="probe-title">Did my fly remember?</strong><p id="probe-detail">Try new scent strengths with learning frozen. Nothing changes during the test.</p></div><button id="evaluate">Test memory ${icon('arrow-up-right')}</button></div><div id="evaluation" hidden></div></div>
   </section>
+  <section class="whole-brain" id="whole-brain" aria-label="The whole fly brain"></section>
   <section class="social-section" aria-label="Who's around whom"><div class="social-intro"><h2>Who's around whom.</h2><p>Follow and fight are both in there, I just didn't script them. Every fly can see the others and can lunge (a shove). The trained network decides whether either is worth it, and this counts what actually happens. So far: plenty of trailing, zero lunges.</p><p class="social-note" id="social-note">Nothing social yet. Let a few flies mingle.</p></div><div class="social-graph-wrap"><svg id="social-graph" viewBox="0 0 320 260" role="img" aria-label="Relationship graph between flies"></svg><ul class="social-legend" aria-label="How to read the graph"><li><i class="lg-trailed"></i>trailed: stuck behind a moving fly for 2 s</li><li><i class="lg-ateAfter"></i>ate after: ate where it had just eaten</li><li><i class="lg-fought"></i>fought: a lunge landed</li><li><i class="lg-bumped"></i>bumped: ran into it mid-meal</li><li>Arrow goes from the fly that did it to the one it happened to. Thicker = more often.</li></ul></div><div class="social-table" id="social-table"></div></section>
   <footer class="site-footer"><a class="signature" href="https://github.com/IcHiGo-KuRoSaKiI" target="_blank" rel="noreferrer">Ichigo on GitHub ↗</a></footer>
 </main>
@@ -136,15 +138,30 @@ function update(s:Snapshot){
   const sc=s.sensors.c??[0,0];$('sensor-cl').style.width=`${Math.min(100,sc[0]*100)}%`;$('sensor-cr').style.width=`${Math.min(100,sc[1]*100)}%`;$('sensor-c').textContent=`${sc[0].toFixed(2)} / ${sc[1].toFixed(2)}`;
   {const v=s.brain.valueC,wv=Math.max(-1,Math.min(1,v));$('weight-c').style.width=`${Math.abs(wv)*50}%`;$('weight-c').style.left=`${wv>=0?50:50+wv*50}%`;$('weight-c-value').textContent=signed(v);}
 }
+// Whole-brain link: while the whole brain runs (and "Let it drive" is on), the selected fly's taste and looming feed it,
+// and its MN9 / giant-fibre rates decide that fly's bites and escapes. Smell and learning stay with the mushroom body.
+let fullBrainMod:typeof import('./full-brain')|null=null,linkedFly:string|null=null;
+import('./full-brain').then(m=>{fullBrainMod=m;}).catch(()=>{});
+function driveWholeBrain(s:Snapshot){
+  const fb=fullBrainMod?.fullBrain(),drive=document.querySelector<HTMLInputElement>('#wb-drive');
+  const on=!!fb&&(fb.state==='running'||fb.state==='paused')&&!!drive?.checked&&running&&!learningPage;
+  if(!on){if(linkedFly){lab.linkWholeBrain(null);linkedFly=null;fb?.setFlyInputs({sugar:0,bitter:0,loomL:0,loomR:0});fb?.setKeepAwake(false);}return;}
+  if(linkedFly!==s.selectedFly){lab.linkWholeBrain(s.selectedFly);linkedFly=s.selectedFly;fb!.setKeepAwake(true);}
+  const link=lab.wholeBrainLink();if(link)fb!.setFlyInputs(link);
+  const r=fb!.latest();lab.applyWholeBrain(r?{mn9Hz:r.mn9Hz,gfLHz:r.gfLHz,gfRHz:r.gfRHz}:null);
+  const name=document.getElementById('wb-drive-name');if(name&&link&&name.textContent!==link.name)name.textContent=link.name;
+}
+document.addEventListener('click',e=>{if((e.target as HTMLElement).closest?.('#wb-swoop'))lab.poke('left');});
 function loop(now:number){
   const elapsed=Math.min((now-last)/1000,.1);last=now;
-  if(running&&!conditioning&&!learningPage){accumulator+=elapsed*speed;let steps=0;while(accumulator>=1/60&&steps<35){lab.advance(1/60);accumulator-=1/60;steps++;}}
-  const s=lab.snapshot();if(!learningPage){world?.update(s,now/1000);inspector.draw(s,lab.circuit());}
+  // A linked fly's brain runs in real time, so the room can't run faster than 1× while it drives one.
+  if(running&&!conditioning&&!learningPage){accumulator+=elapsed*(linkedFly?Math.min(speed,1):speed);let steps=0;while(accumulator>=1/60&&steps<35){lab.advance(1/60);accumulator-=1/60;steps++;}}
+  const s=lab.snapshot();driveWholeBrain(s);if(!learningPage){world?.update(s,now/1000);inspector.draw(s,lab.circuit());}
   $('circuit-clock').textContent=conditioning?`Exposure ${s.trial}`:`t ${s.time.toFixed(2)} s`;
   const circuitStatus=$('circuit-status');const label=conditioning?'CONDITIONING':running?'LIVE':'PAUSED';
   if(circuitStatus.dataset.mode!==label){circuitStatus.innerHTML=`<span></span> ${label}`;circuitStatus.dataset.mode=label;circuitStatus.classList.toggle('paused',!running&&!conditioning);}
   const me=s.flies.find(f=>f.id===s.selectedFly);
-  if(conditioning) $('run-state').textContent='Teaching'; else $('run-state').textContent=!running?'Paused':`${me?.name} · ${s.behavior==='feeding'?'eating':s.behavior==='tasting'?'tasting':s.fly.airborne?'flying':'walking'}`;
+  if(conditioning) $('run-state').textContent='Teaching'; else $('run-state').textContent=!running?'Paused':`${me?.name} · ${s.behavior==='feeding'?'eating':s.behavior==='tasting'?'tasting':s.behavior==='escaping'?'escaping!':me?.full?'full':s.fly.airborne?'flying':'walking'}`;
   if(now-lastUI>100&&!learningPage){update(s);lastUI=now;}
   requestAnimationFrame(loop);
 }
@@ -337,7 +354,7 @@ let rosterKey='';
 function updateRoster(s:Snapshot){
   const key=s.flies.map(f=>`${f.id}:${f.meals}:${f.airborne?1:0}:${f.behavior}`).join('|')+s.selectedFly;
   if(key===rosterKey)return;rosterKey=key;
-  $('roster').innerHTML=s.flies.map(f=>`<button class="fly-chip${f.id===s.selectedFly?' selected':''}" data-fly="${f.id}" aria-pressed="${f.id===s.selectedFly}" style="--fly:${f.color}"><i></i><span>${f.name}</span><small>${f.behavior==='feeding'?'eating':f.behavior==='tasting'?'tasting':f.airborne?'flying':'walking'} · ${f.meals}</small></button>`).join('');
+  $('roster').innerHTML=s.flies.map(f=>`<button class="fly-chip${f.id===s.selectedFly?' selected':''}" data-fly="${f.id}" aria-pressed="${f.id===s.selectedFly}" style="--fly:${f.color}"><i></i><span>${f.name}</span><small>${f.behavior==='feeding'?'eating':f.behavior==='tasting'?'tasting':f.behavior==='escaping'?'escaping!':f.full?'full':f.airborne?'flying':'walking'} · ${f.meals}</small></button>`).join('');
   $('roster').querySelectorAll<HTMLButtonElement>('[data-fly]').forEach(b=>b.onclick=()=>chooseFly(b.dataset.fly!));
   $('add-fly').toggleAttribute('disabled',s.flies.length>=tier.maxFlies);$('remove-fly').toggleAttribute('disabled',s.flies.length<=1);
 }
@@ -368,12 +385,16 @@ function updateSocial(s:Snapshot){
   $('social-table').innerHTML=`<h3>Does fly smell mean anything to them?</h3>`+s.flies.map(f=>{const v=Math.max(-1,Math.min(1,f.crowdValue));return `<div><span style="--fly:${f.color}"><i></i>${f.name}</span><b class="${v>=0?'pos':'neg'}" style="--v:${Math.abs(v).toFixed(3)}"></b><output>${v>=0?'+':''}${f.crowdValue.toFixed(2)}</output></div>`;}).join('')+`<p>Learned value of cVA, the smell flies leave where they eat. It starts at 0. It only changes if another fly's smell keeps coming right before food, or right before a bad taste.</p>`;
 }
 const lesson=mountLesson($('learn-page'),()=>lab.snapshot());
+// The whole brain: 138,639 real neurons, lit by the selected fly's mushroom body (or, opt-in, the full spiking model).
+import('./brain-view').then(({mountWholeBrain})=>mountWholeBrain($('whole-brain'),{circuit:()=>lab.circuit(),kcFraction:tier.kcFraction,flyName:()=>{const s=lab.snapshot();return s.flies.find(f=>f.id===s.selectedFly)?.name??'Your fly';}})).catch(error=>console.error('Whole-brain viewer failed to load',error));
 function route(){
-  const hash=location.hash;learningPage=!!hash&&hash!=='#arena';$('arena-page').hidden=learningPage;$('learn-page').hidden=!learningPage;
-  $('nav-arena').classList.toggle('active',!learningPage);$('nav-learn').classList.toggle('active',learningPage);
+  const hash=location.hash;learningPage=!!hash&&hash!=='#arena'&&hash!=='#whole-brain';$('arena-page').hidden=learningPage;$('learn-page').hidden=!learningPage;
+  $('nav-arena').classList.toggle('active',!learningPage&&hash!=='#whole-brain');$('nav-learn').classList.toggle('active',learningPage);
   $('nav-arena').setAttribute('aria-current',learningPage?'false':'page');$('nav-learn').setAttribute('aria-current',learningPage?'page':'false');
   if(learningPage){endPlacement();lesson.refreshBridge();document.title='Whiff — How learning works';}else document.title='Whiff — A little mind, learning';
-  if(hash==='#learn'||hash==='#arena'||!hash)window.scrollTo(0,0);
+  $('nav-brain').classList.toggle('active',hash==='#whole-brain');
+  if(hash==='#whole-brain')requestAnimationFrame(()=>$('whole-brain').scrollIntoView({block:'start'}));
+  else if(hash==='#learn'||hash==='#arena'||!hash)window.scrollTo(0,0);
 }
 window.addEventListener('hashchange',route);route();
 enhanceSelects();

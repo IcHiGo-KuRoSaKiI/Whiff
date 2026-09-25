@@ -7,7 +7,7 @@ import { MovementPolicy, OBS_SIZE, PARAM_COUNT } from '../src/simulation/policy.
 // they use a fixed stand-in network: all zeros = walk straight at half speed, never fly.
 // The trained network is exercised by the behavioural test below and tests/policy.test.ts.
 const WALKER = new Array(PARAM_COUNT).fill(0);
-const createLab = (seed?: number) => createRealLab(seed, { policy: WALKER });
+const createLab = (seed?: number, opts: { satiety?: boolean } = {}) => createRealLab(seed, { policy: WALKER, ...opts });
 
 test('live value outputs reflect updated memory immediately after a reward', () => {
   for (const mode of ['contact', 'conditioning']) {
@@ -591,7 +591,8 @@ test('freeze permits eating (food consumed, meal recorded) but does not change w
 });
 
 test('repeated depletion of a dish never goes negative; contact on an empty dish gives zero reward, no meal', () => {
-  const lab = createLab(302);
+  // Satiety off: this is about the dish running out, not the fly's appetite.
+  const lab = createLab(302, { satiety: false });
   lab.setRewardOdor('A');
   lab.resetPosition();
   lab.moveSource('B', 999, 999);

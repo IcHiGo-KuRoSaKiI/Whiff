@@ -21,7 +21,7 @@ import { applyWalls, stepBody, CEILING, FLY_SPEED, WALK_SPEED, WORLD_HALF, type 
 import { blockTerrain, groundAt, type TerrainBlock } from './terrain';
 import type {
   Behavior, BrainState, Evaluation, FlyView, LabEngine, LabOptions, LearningPoint, Odor,
-  Relation, ScentMark, SensorInput, Snapshot, Source, Taste, WorldItem, WorldItemKind,
+  Relation, ScentMark, SensorInput, Snapshot, Source, Taste, WholeBrainLink, WholeBrainReadout, WorldItem, WorldItemKind,
 } from './types.js';
 
 export { WORLD_HALF, CEILING } from './body';
@@ -66,8 +66,27 @@ const SENSOR_NOISE = 0.01;
 const INITIAL_FOOD_PORTIONS = 6;
 const FEEDING_DURATION = 1.6; // eating a bite takes time
 const TASTING_DURATION = 0.45;
+// --- Whole-brain link (one fly). Rates measured with scripts/brain-ref.py on FlyWire v783:
+// sugar 100-200 Hz -> MN9 65-110 Hz, + bitter -> < 6 Hz; LC4/LPLC2 looming -> giant fibre 70-146 Hz.
+/** MN9 (proboscis motor neuron) rate at which a linked fly commits to a bite. */
+const MN9_BITE_HZ = 30;
+/** Giant-fibre rate that launches an escape take-off. */
+const GF_ESCAPE_HZ = 40;
+/** How long a linked fly stands on a sweet dish waiting for its brain to decide. */
+const LINK_TASTE_WINDOW = 0.9;
+const ESCAPE_DURATION = 0.7;
+const ESCAPE_COOLDOWN = 2.5;
+/** Looming = closing speed / distance (1/s); this much saturates the detectors. */
+const LOOM_FULL = 3;
+const LOOM_RANGE = 6;
+const POKE_DURATION = 0.4;
 const HUNGER_RATE = 0.01; // per second
 const BITE_SATIATION = 0.25;
+/** Satiety: a fly this un-hungry is full and won't eat; it's hungry again above HUNGRY_AGAIN (hysteresis). */
+const FULL_BELOW = 0.15;
+const HUNGRY_AGAIN = 0.4;
+/** A full fly that tastes food wanders off for this long before it tries a dish again. */
+const FULL_COOLDOWN = 6;
 const REGROW_INTERVAL = 20;
 const MAX_FLIES = 12;
 const FLY_SEPARATION = 0.6; // bodies can't overlap closer than this
@@ -180,12 +199,25 @@ interface Fly {
   lunges: number;
   lungeHits: number;
   knockOffs: number;
+  /** What the feet are tasting while stopped on a dish (drives the whole brain's taste neurons). */
+  tasting: 'sugar' | 'bitter' | null;
+  /** Full: won't eat until hunger climbs back above HUNGRY_AGAIN. */
+  full: boolean;
+  /** Linked fly on a sweet dish: the bite waits for MN9. */
+  pendingBite: (Dish & { taste?: Taste }) | null;
+  escapeRemaining: number;
+  escapeCooldown: number;
+  escapeTurn: number;
+  /** Looming drive per eye, 0..1, and last distance to each other fly (for closing speed). */
+  loom: [number, number];
+  loomPrev: Map<string, number>;
 }
 
 class Lab implements LabEngine {
   private readonly rng: () => number;
   private readonly policy: MovementPolicy;
   private readonly regrow: boolean;
+  private readonly satiety: boolean;
   private readonly kcFraction: number;
   private readonly brainDt: number;
   private readonly maxFlies: number;
@@ -199,6 +231,11 @@ class Lab implements LabEngine {
   private flies: Fly[] = [];
   private nextFlyId = 1;
   private selected = '';
+  /** The fly whose sensing drives the whole-brain model, and the model's latest readout. */
+  private linked: string | null = null;
+  private readout: WholeBrainReadout | null = null;
+  private pokeLeft = 0;
+  private pokeRight = 0;
   private time = 0;
   private rewardOdor: Odor = 'A';
   private learning = true;
@@ -216,6 +253,7 @@ class Lab implements LabEngine {
     this.rng = makeRng(seed >>> 0);
     this.policy = new MovementPolicy(opts.policy ?? DEFAULT_POLICY);
     this.regrow = !!opts.regrow;
+    this.satiety = opts.satiety ?? true;
     this.terrain = (opts.terrain ?? []).filter((t) => [t.x, t.z, t.w, t.d, t.h].every(Number.isFinite) && t.w > 0 && t.d > 0 && t.h > 0).map((t) => ({ ...t }));
     if (opts.starterDishes === 'items') {
       // Starter dishes as ordinary objects: same smell, same food, but movable, editable and removable.
@@ -261,6 +299,7 @@ class Lab implements LabEngine {
       conditionExposures: 0, behavior: 'exploring', stopRemaining: 0, stopTotal: 0,
       cooldownRemaining: 0, eatingFrom: null, last: { prediction: 0, error: 0, reward: 0 },
       lungeCooldown: 0, lunges: 0, lungeHits: 0, knockOffs: 0,
+      tasting: null, full: false, pendingBite: null, escapeRemaining: 0, escapeCooldown: 0, escapeTurn: 0, loom: [0, 0], loomPrev: new Map(),
     };
     this.flies.push(fly);
     this.sendHome(fly);
@@ -277,6 +316,7 @@ class Lab implements LabEngine {
     }
     this.flies = this.flies.filter((f) => f !== fly);
     fly.eatingFrom = null;
+    if (this.linked === id) this.linkWholeBrain(null);
     for (const key of [...this.relations.keys()]) if (key.split('>').includes(id)) this.relations.delete(key);
     for (const key of [...this.trailTime.keys()]) if (key.split('>').includes(id)) this.trailTime.delete(key);
     if (this.selected === id) this.selected = this.flies[0].id;
@@ -477,8 +517,11 @@ class Lab implements LabEngine {
     // The dish's own taste decides the reward; dishes without one follow the reward-odour rule.
     const isRewardOdor = (dish.taste ?? (odor === this.rewardOdor ? 'sugar' : 'bitter')) === 'sugar';
     const hasFood = dish.foodPortions > 0;
-    const reward = isRewardOdor ? (hasFood ? 1 : 0) : -0.5;
-    const fed = isRewardOdor && hasFood;
+    // A full fly still tastes, but sugar isn't a reward to it (fed flies barely learn from sugar;
+    // Krashes & Waddell 2008) and it won't eat. Bitter is still bad.
+    const full = fly.full;
+    const reward = isRewardOdor ? (hasFood && !full ? 1 : 0) : -0.5;
+    const fed = isRewardOdor && hasFood && !full;
 
     // What the fly smells with its whole head at the moment of tasting.
     const s = fly.sensors, c = s.crowd ?? [0, 0], sc = s.c ?? [0, 0];
@@ -492,27 +535,129 @@ class Lab implements LabEngine {
     fly.cooldownRemaining = CONTACT_COOLDOWN;
     fly.eatingFrom = dish;
     fly.body.speed = 0;
+    fly.tasting = isRewardOdor ? 'sugar' : 'bitter';
 
+    if (fed && fly.id === this.linked) {
+      // The whole brain decides: stand here tasting sugar until the real MN9 fires (or give up).
+      fly.pendingBite = dish;
+      fly.behavior = 'tasting';
+      fly.stopTotal = fly.stopRemaining = LINK_TASTE_WINDOW;
+      this.lastEvent = `${fly.name} · Tasting sugar on odour ${odor}: waiting for its MN9 (proboscis) neuron to fire. Reward ${reward.toFixed(2)}, prediction error ${(reward - prediction).toFixed(3)}.`;
+      return true;
+    }
     if (fed) {
-      dish.foodPortions -= 1;
-      fly.meals += 1;
-      fly.hunger = Math.max(0, fly.hunger - BITE_SATIATION);
-      fly.behavior = 'feeding';
-      fly.stopTotal = fly.stopRemaining = FEEDING_DURATION;
-      this.depositMark(dish.x, dish.z);
-      const prev = this.lastFeeder.get(dish);
-      if (prev && prev.fly !== fly.id && this.time - prev.time <= FOLLOW_WINDOW && this.flies.some((f) => f.id === prev.fly)) {
-        this.relation(fly.id, prev.fly).ateAfter += 1;
-      }
-      this.lastFeeder.set(dish, { fly: fly.id, time: this.time });
+      this.bite(fly, dish);
       this.lastEvent = `${fly.name} · Contact with odour ${odor} (rewarded odour): fed, reward ${reward.toFixed(2)}, prediction error ${(reward - prediction).toFixed(3)}.`;
     } else {
       fly.behavior = 'tasting';
       fly.stopTotal = fly.stopRemaining = TASTING_DURATION;
-      const note = isRewardOdor ? 'no food left' : 'bitter odour';
+      const note = isRewardOdor ? (full && hasFood ? 'full, not eating' : 'no food left') : 'bitter odour';
+      if (full && isRewardOdor && hasFood) fly.cooldownRemaining = FULL_COOLDOWN; // wander off for a while
       this.lastEvent = `${fly.name} · Contact with odour ${odor} (${note}): reward ${reward.toFixed(2)}, prediction error ${(reward - prediction).toFixed(3)}.`;
     }
     return true;
+  }
+
+  /** Taking a bite: food off the dish, hunger down, a feeding pause. */
+  private bite(fly: Fly, dish: Dish): void {
+    dish.foodPortions -= 1;
+    fly.meals += 1;
+    fly.hunger = Math.max(0, fly.hunger - BITE_SATIATION);
+    if (this.satiety && fly.hunger < FULL_BELOW) fly.full = true;
+    fly.behavior = 'feeding';
+    fly.stopTotal = fly.stopRemaining = FEEDING_DURATION;
+    fly.eatingFrom = dish;
+    this.depositMark(dish.x, dish.z);
+    const prev = this.lastFeeder.get(dish);
+    if (prev && prev.fly !== fly.id && this.time - prev.time <= FOLLOW_WINDOW && this.flies.some((f) => f.id === prev.fly)) {
+      this.relation(fly.id, prev.fly).ateAfter += 1;
+    }
+    this.lastFeeder.set(dish, { fly: fly.id, time: this.time });
+  }
+
+  // -------------------------------------------------------------------------
+  // Whole-brain link
+  // -------------------------------------------------------------------------
+  linkWholeBrain(flyId: string | null): void {
+    const next = flyId && this.flies.some((f) => f.id === flyId) ? flyId : null;
+    if (next === this.linked) return;
+    const prev = this.flies.find((f) => f.id === this.linked);
+    if (prev) { prev.pendingBite = null; prev.loom = [0, 0]; prev.loomPrev.clear(); }
+    this.linked = next;
+    this.readout = null;
+    this.pokeLeft = this.pokeRight = 0;
+  }
+
+  wholeBrainLink(): WholeBrainLink | null {
+    const fly = this.flies.find((f) => f.id === this.linked);
+    if (!fly) return null;
+    const onDish = fly.stopRemaining > 0 && fly.behavior !== 'escaping';
+    return {
+      flyId: fly.id, name: fly.name,
+      sugar: onDish && fly.tasting === 'sugar' ? 1 : 0,
+      bitter: onDish && fly.tasting === 'bitter' ? 1 : 0,
+      loomL: fly.loom[0], loomR: fly.loom[1],
+      waitingForMn9: fly.pendingBite !== null,
+    };
+  }
+
+  applyWholeBrain(readout: WholeBrainReadout | null): void {
+    this.readout = readout && [readout.mn9Hz, readout.gfLHz, readout.gfRHz].every(Number.isFinite) ? { ...readout } : null;
+  }
+
+  poke(side: 'left' | 'right'): void {
+    if (!this.linked) return;
+    if (side === 'left') this.pokeLeft = POKE_DURATION; else this.pokeRight = POKE_DURATION;
+  }
+
+  /** Looming per eye for the linked fly: other flies closing in fast, plus pokes. Only expansion rate, never positions. */
+  private senseLooming(fly: Fly, dt: number): void {
+    const b = fly.body, decay = Math.exp(-dt / 0.15);
+    let left = fly.loom[0] * decay, right = fly.loom[1] * decay;
+    const lx = Math.cos(b.heading), lz = -Math.sin(b.heading); // unit vector to the fly's left (positive turn)
+    for (const other of this.flies) {
+      if (other === fly) continue;
+      const dx = other.body.x - b.x, dz = other.body.z - b.z, dy = other.body.y - b.y;
+      const d = Math.hypot(dx, dy, dz);
+      const prev = fly.loomPrev.get(other.id);
+      fly.loomPrev.set(other.id, d);
+      if (prev === undefined || d > LOOM_RANGE || d < 1e-3) continue;
+      const closing = (prev - d) / dt;
+      if (closing <= 0) continue;
+      const loom = Math.min(1, closing / d / LOOM_FULL);
+      if (dx * lx + dz * lz >= 0) left = Math.max(left, loom); else right = Math.max(right, loom);
+    }
+    if (this.pokeLeft > 0) { left = 1; this.pokeLeft = Math.max(0, this.pokeLeft - dt); }
+    if (this.pokeRight > 0) { right = 1; this.pokeRight = Math.max(0, this.pokeRight - dt); }
+    fly.loom = [left, right];
+  }
+
+  /** Applies the latest whole-brain readout to the linked fly: bite on MN9, escape on the giant fibre. */
+  private obeyWholeBrain(fly: Fly): void {
+    const r = this.readout;
+    if (!r) return;
+    const gf = Math.max(r.gfLHz, r.gfRHz);
+    if (gf >= GF_ESCAPE_HZ && fly.escapeCooldown <= 0 && fly.escapeRemaining <= 0) {
+      // Giant fibre: abort whatever it was doing and launch away from the looming side.
+      fly.pendingBite = null;
+      fly.eatingFrom = null;
+      fly.stopRemaining = fly.stopTotal = 0;
+      fly.tasting = null;
+      fly.behavior = 'escaping';
+      fly.escapeRemaining = ESCAPE_DURATION;
+      fly.escapeCooldown = ESCAPE_COOLDOWN;
+      fly.escapeTurn = r.gfLHz >= r.gfRHz ? -1 : 1; // looming on the left: turn right (positive turn = left)
+      this.lastEvent = `${fly.name} · Giant fibre fired (L ${r.gfLHz.toFixed(0)} / R ${r.gfRHz.toFixed(0)} Hz): escape take-off.`;
+      return;
+    }
+    const dish = fly.pendingBite;
+    if (dish && r.mn9Hz >= MN9_BITE_HZ) {
+      fly.pendingBite = null;
+      if (dish.foodPortions > 0) {
+        this.bite(fly, dish);
+        this.lastEvent = `${fly.name} · MN9 fired at ${r.mn9Hz.toFixed(0)} Hz: proboscis out, it takes a bite.`;
+      }
+    }
   }
 
   private depositMark(x: number, z: number): void {
@@ -654,7 +799,10 @@ class Lab implements LabEngine {
 
     for (const fly of this.flies) {
       fly.hunger = Math.min(1, fly.hunger + HUNGER_RATE * clampedDt);
+      if (fly.full && fly.hunger > HUNGRY_AGAIN) fly.full = false;
       if (fly.cooldownRemaining > 0) fly.cooldownRemaining = Math.max(0, fly.cooldownRemaining - clampedDt);
+      if (fly.escapeCooldown > 0) fly.escapeCooldown = Math.max(0, fly.escapeCooldown - clampedDt);
+      if (fly.id === this.linked) { this.senseLooming(fly, clampedDt); this.obeyWholeBrain(fly); }
       if (fly.stopRemaining > 0) {
         // Eating takes time: the body stays put, senses stay live.
         fly.body.speed = 0;
@@ -662,6 +810,11 @@ class Lab implements LabEngine {
         fly.brainClock -= clampedDt;
         if (fly.brainClock <= 0) { this.sense(fly); this.feel(fly); fly.brainClock += this.brainDt; }
         if (fly.stopRemaining <= 0) {
+          if (fly.pendingBite) {
+            fly.pendingBite = null;
+            this.lastEvent = `${fly.name} · Its MN9 never fired: no bite this time.`;
+          }
+          fly.tasting = null;
           fly.behavior = 'exploring';
           fly.stopTotal = 0;
           fly.eatingFrom = null;
@@ -669,13 +822,19 @@ class Lab implements LabEngine {
         }
         continue;
       }
-      // Flies taste with their feet: standing on a dish is a contact.
-      if (this.checkContact(fly)) continue;
+      // Flies taste with their feet: standing on a dish is a contact (not mid-escape).
+      if (fly.escapeRemaining <= 0 && this.checkContact(fly)) continue;
       fly.brainClock -= clampedDt;
       if (fly.brainClock <= 0) {
         this.brainTick(fly);
         fly.brainClock += this.brainDt;
         if (fly.brainClock <= 0) fly.brainClock = this.brainDt;
+      }
+      if (fly.escapeRemaining > 0) {
+        // Giant-fibre escape overrides the movement network: jump, climb, veer away.
+        fly.action[0] = fly.escapeTurn; fly.action[1] = 1; fly.action[2] = 1; fly.action[3] = 1; fly.action[4] = -1;
+        fly.escapeRemaining = Math.max(0, fly.escapeRemaining - clampedDt);
+        if (fly.escapeRemaining <= 0) fly.behavior = 'exploring';
       }
       const b = fly.body, prevX = b.x, prevZ = b.z;
       fly.energy += stepBody(b, fly.action, clampedDt, this.ground(prevX, prevZ)) * clampedDt;
@@ -745,7 +904,7 @@ class Lab implements LabEngine {
       x: b.x, y: b.y, z: b.z, heading: b.heading, speed: b.speed, airborne: b.airborne,
       behavior: fly.behavior,
       feedingProgress: fly.stopTotal > 0 ? clamp((fly.stopTotal - fly.stopRemaining) / fly.stopTotal, 0, 1) : 0,
-      meals: fly.meals, hunger: fly.hunger, energy: fly.energy,
+      meals: fly.meals, hunger: fly.hunger, full: fly.full, energy: fly.energy,
       lunges: fly.lunges, lungeHits: fly.lungeHits, knockOffs: fly.knockOffs,
       valueA: fly.learned[0], valueB: fly.learned[1], valueC: fly.learned[3], crowdValue: fly.learned[2],
     };

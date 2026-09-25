@@ -46,11 +46,21 @@ export interface BrainState {
   motor: [number, number, number, number, number];
 }
 export interface LearningPoint { trial: number; a: number; b: number; reward: number; }
-export type Behavior = 'exploring' | 'feeding' | 'tasting';
+export type Behavior = 'exploring' | 'feeding' | 'tasting' | 'escaping';
+/**
+ * Full-brain link (one fly at a time): what that fly is sensing, as drive
+ * strengths 0..1 for real neuron groups in the whole-brain model
+ * (sugar/bitter taste neurons, left/right looming detectors).
+ */
+export interface WholeBrainLink { flyId: string; name: string; sugar: number; bitter: number; loomL: number; loomR: number; waitingForMn9: boolean }
+/** Firing rates read back from the whole-brain model: MN9 (proboscis) and the giant fibres (escape). */
+export interface WholeBrainReadout { mn9Hz: number; gfLHz: number; gfRHz: number }
 export interface FlyView {
   id: string; name: string; color: string;
   x: number; y: number; z: number; heading: number; speed: number; airborne: boolean;
   behavior: Behavior; feedingProgress: number; meals: number; hunger: number;
+  /** Full after eating: refuses food until hungry again. */
+  full: boolean;
   /** Energy spent moving so far (walking is cheap, flying costs more). */
   energy: number;
   lunges: number; lungeHits: number; knockOffs: number;
@@ -103,6 +113,8 @@ export interface LabOptions {
   terrain?: TerrainBlock[];
   /** Maximum flies allowed in this lab (default 12, clamped to 1..12). */
   maxFlies?: number;
+  /** Flies get full: below hunger 0.15 they stop eating until hunger is back above 0.4 (default on). */
+  satiety?: boolean;
 }
 export interface LabEngine {
   step(dt: number): Snapshot;
@@ -137,4 +149,16 @@ export interface LabEngine {
   /** Removes a fly (never the last one). Frees any dish it was eating from. */
   removeFly(id: string): boolean;
   selectFly(id: string): void;
+  /**
+   * Hands one fly to the whole-brain model (null = nobody). While linked:
+   * on a sweet dish it only takes a bite once the real MN9 fires, and it
+   * escapes when the real giant fibre fires. Everything else is unchanged.
+   */
+  linkWholeBrain(flyId: string | null): void;
+  /** The linked fly's current sensory drive for the whole brain, or null when nobody is linked. */
+  wholeBrainLink(): WholeBrainLink | null;
+  /** Latest whole-brain firing rates for the linked fly (null = no fresh readout: nothing fires). */
+  applyWholeBrain(readout: WholeBrainReadout | null): void;
+  /** Something swoops at the linked fly from one side (drives that side's looming detectors briefly). */
+  poke(side: 'left' | 'right'): void;
 }

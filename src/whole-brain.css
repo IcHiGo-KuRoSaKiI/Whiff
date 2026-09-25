@@ -1,0 +1,69 @@
+/* The whole-brain section. Paper UI around a dark specimen window (dark in both themes). */
+.whole-brain{display:grid;grid-template-columns:minmax(280px,.72fr) minmax(0,1.6fr);gap:40px;padding:36px 0 38px;border-top:1px solid var(--line);align-items:start;scroll-margin-top:16px}
+.wb-copy{min-width:0}
+.wb-copy h2{font-family:'Manrope Variable',sans-serif;font-size:30px;line-height:1.22;font-weight:570;letter-spacing:-.035em;margin:0 0 14px}
+.wb-lede{font-size:13px;line-height:1.75;color:var(--muted);margin:0 0 18px}
+.wb-lede strong{color:var(--ink);font-weight:650}
+.wb-mode{display:flex;padding:3px;background:var(--c-eaeedf-b);border-radius:9px;gap:3px;margin-bottom:14px}
+.wb-mode button{flex:1;background:none;border-radius:7px;padding:8px 8px;font-size:12px;font-weight:600;display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left;min-height:44px}
+.wb-mode button small{font-size:10px;font-weight:450;color:var(--muted)}
+.wb-mode button.active{background:var(--c-fcfcf7-b);box-shadow:0 1px 3px color-mix(in srgb,var(--c-2b4223-k) 12%,transparent)}
+.wb-run{min-height:44px;font-size:12px}
+.wb-run span{font-size:10px;opacity:.7;margin-left:auto}
+.wb-note{font-size:11px;line-height:1.6;color:var(--muted);margin:8px 0 14px}
+.wb-status{font-size:12px;line-height:1.6;display:flex;flex-direction:column;gap:8px;margin:4px 0 14px;font-variant-numeric:tabular-nums}
+.wb-status.error{color:var(--avoid);border-left:2px solid var(--avoid);padding-left:10px}
+.wb-bar{display:block;height:3px;border-radius:2px;background:var(--c-eaeedf-b);overflow:hidden;position:relative}
+.wb-bar i{position:absolute;inset:0 auto 0 0;width:32%;background:var(--forest);border-radius:2px;animation:wb-slide 1.3s ease-in-out infinite}
+@keyframes wb-slide{0%{left:-32%}100%{left:100%}}
+.wb-readouts{margin:2px 0 12px}
+.wb-banner{font-size:12px;margin:0 0 10px;color:var(--muted)}
+.wb-banner strong{color:var(--ink);font-weight:650;font-variant-numeric:tabular-nums}
+.wb-readouts dl{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:0;border-top:1px solid var(--line)}
+.wb-readouts dl>div{padding:9px 0;border-bottom:1px solid var(--line);min-width:0}
+.wb-readouts dl>div:nth-child(odd){padding-right:12px}
+.wb-readouts dl>div:nth-child(even){padding-left:12px;border-left:1px solid var(--line)}
+.wb-readouts dt{font-size:10px;color:var(--muted);letter-spacing:.02em;margin-bottom:2px}
+.wb-readouts dd{margin:0;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.wb-readouts output{font-size:18px;font-weight:600;color:var(--ink);letter-spacing:-.02em}
+.wb-speed{font-size:10px;line-height:1.6;color:var(--muted);margin:8px 0 0}
+.wb-demos{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 10px}
+.wb-demos button{background:var(--c-eaeedf-b);border-radius:8px;padding:10px;font-size:12px;font-weight:550;text-align:left;min-height:44px}
+.wb-demos button.active{background:var(--lime);color:var(--c-27392d-t)}
+.wb-drive{border-top:1px solid var(--line, rgba(0,0,0,.1));padding-top:12px;margin:4px 0 12px}
+.wb-drive label{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;min-height:32px;cursor:pointer}
+.wb-drive input{width:18px;height:18px;accent-color:var(--forest, #314f3b)}
+.wb-drive p{font-size:11px;line-height:1.6;color:var(--muted);margin:4px 0 8px}
+.wb-drive button{background:var(--c-eaeedf-b);border-radius:8px;padding:10px 12px;font-size:12px;font-weight:550;min-height:44px}
+.wb-watch{font-size:12px;line-height:1.7;margin:0 0 14px;padding-left:10px;border-left:2px solid var(--c-759650-b)}
+.wb-honest{font-size:12px;line-height:1.7;color:var(--muted);border-top:1px solid var(--line);padding-top:10px;margin-top:6px}
+.wb-honest summary{cursor:pointer;color:var(--ink);font-weight:600;min-height:32px;display:flex;align-items:center}
+.wb-honest p{margin:6px 0 8px}
+.wb-stage{min-width:0}
+.wb-viewport{position:relative;height:clamp(400px,40vw,540px);border-radius:16px;overflow:hidden;isolation:isolate;
+  background:radial-gradient(120% 90% at 50% 45%,#12241a 0%,#0a150f 55%,#060d09 100%);
+  box-shadow:inset 0 0 0 1px rgba(214,236,196,.08),inset 0 30px 60px -40px rgba(212,229,155,.18),0 1px 2px rgba(20,30,20,.12)}
+.wb-viewport::after{content:'';position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:linear-gradient(160deg,rgba(255,255,255,.05),transparent 40%);z-index:2}
+.wb-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:pan-y;cursor:grab}
+.wb-canvas:active{cursor:grabbing}
+.wb-empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:#b9c9b3;font-size:13px;line-height:1.6}
+.wb-marker{position:absolute;left:0;top:0;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;border:1.5px solid #fff;box-shadow:0 0 12px rgba(255,255,255,.6);pointer-events:none;z-index:3}
+.wb-pin{position:absolute;left:0;top:0;pointer-events:none;z-index:3;font-family:'DM Sans',sans-serif;font-size:10px;letter-spacing:.02em;color:rgba(226,236,220,.72);white-space:nowrap;padding:0 0 0 10px;margin-top:-7px;transition:color .3s}
+.wb-pin::before{content:'';position:absolute;left:0;top:6px;width:6px;height:1px;background:currentColor}
+.wb-pin.left{padding:0 10px 0 0;translate:-100% 0}
+.wb-pin.left::before{left:auto;right:0}
+.wb-pin.hot{color:#fff;text-shadow:0 0 8px rgba(255,215,0,.7)}
+.wb-legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.wb-legend button{display:inline-flex;align-items:center;gap:6px;background:var(--c-eaeedf-b);border-radius:999px;padding:6px 11px;font-size:11px;font-weight:550;min-height:32px}
+.wb-legend button small{font-size:10px;font-weight:450;color:var(--muted)}
+.wb-legend button i{width:9px;height:9px;border-radius:50%;background:var(--dot);box-shadow:0 0 0 1px rgba(0,0,0,.15)}
+.wb-legend button[aria-pressed=false]{opacity:.5;background:none;box-shadow:inset 0 0 0 1px var(--line)}
+.wb-legend button[aria-pressed=false] i{background:none;box-shadow:inset 0 0 0 1.5px var(--dot)}
+.wb-detail{font-size:12px;line-height:1.6;color:var(--muted);margin:8px 0 0;min-height:40px}
+.wb-detail strong{color:var(--ink);font-weight:650}
+/* Single column: the specimen window comes straight after the lede, demos before the numbers,
+   so what you press and what lights up share a screen. */
+.wb-full{display:flex;flex-direction:column}
+@media(max-width:1000px){.whole-brain{display:flex;flex-direction:column;align-items:stretch;gap:0}.wb-copy{display:contents}.wb-copy h2{order:1}.wb-lede{order:2}.wb-stage{order:3;margin-bottom:18px}.wb-mode{order:4}.wb-full{order:5}.wb-honest{order:6}.wb-demos{order:1}.wb-drive{order:1}.wb-watch{order:2}.wb-status{order:3}.wb-readouts{order:4}.wb-viewport{height:clamp(300px,56vw,480px)}}
+@media(max-width:600px){.whole-brain{padding:28px 0 30px}.wb-copy h2{font-size:28px}.wb-viewport{height:clamp(280px,80vw,360px);border-radius:12px}.wb-demos button{font-size:12px;padding:10px 9px}.wb-readouts output{font-size:17px}}
+@media(prefers-reduced-motion:reduce){.wb-bar i{animation:none;width:100%;opacity:.5}}

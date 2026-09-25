@@ -5,7 +5,7 @@ import { PARAM_COUNT } from '../src/simulation/policy.js';
 
 // Environment-rule tests use a fixed stand-in network (walk straight, never fly).
 const WALKER = new Array(PARAM_COUNT).fill(0);
-const createLab = (seed?: number) => createRealLab(seed, { policy: WALKER });
+const createLab = (seed?: number, opts: { satiety?: boolean } = {}) => createRealLab(seed, { policy: WALKER, ...opts });
 
 test('default world has zero placed items', () => {
   const lab = createLab(1);
@@ -81,7 +81,8 @@ test('food item consumes portions, feeds and pauses like a base dish', () => {
 });
 
 test('food item depletes to zero and then yields zero reward without consuming further', () => {
-  const lab = createLab(6);
+  // Satiety off: this is about the dish running out, not the fly's appetite.
+  const lab = createLab(6, { satiety: false });
   lab.setRewardOdor('A');
   const { fly } = lab.snapshot();
   const uid = lab.addItem('food-a', fly.x, fly.z);
