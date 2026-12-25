@@ -2,8 +2,9 @@
  * The movement network: a small artificial neural network (20 → 16 → 5,
  * tanh, plus direct input→output connections) that turns what one fly senses into what its body does. It is NOT
  * fly wiring. It was trained offline by evolution strategies on this same
- * engine (scripts/train-policy.ts), rewarded only for food eaten minus
- * energy spent. Nothing told it when to fly, land, follow or avoid.
+ * engine (scripts/train-policy.ts), rewarded for food eaten minus energy
+ * spent, plus a little for ending up closer to the smell of food. Nothing told
+ * it when to fly, land, follow or avoid.
  *
  * Its whole input is the observation vector below. No coordinates, no
  * source identities, no reward assignment ever reach it.

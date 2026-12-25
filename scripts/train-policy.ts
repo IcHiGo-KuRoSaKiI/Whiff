@@ -2,11 +2,13 @@
  * Trains the movement network with Augmented Random Search (Mania et al.
  * 2018) on the real engine (real mushroom bodies learning live inside every
  * episode). Only the direct input→output weights and output biases are
- * searched (68 numbers); the hidden layer stays at zero, so the shipped
- * network is effectively linear. Plain ES over all 404 weights was tried
+ * searched (105 of the 521 numbers); the hidden layer stays at zero, so the
+ * shipped network is effectively linear. Plain ES over every weight was tried
  * first and did not beat an all-zero network: the reward is too sparse.
- * Reward is only: bites eaten minus energy spent. No behaviour is scripted
- * or shaped: nothing rewards flying, landing, turning or following.
+ * Reward is bites eaten minus energy spent. The stage-5 worlds, which trained
+ * the shipped network, add a shaping term for ending up closer to the smell of
+ * food (see social-episode.ts). Nothing directly rewards flying, landing,
+ * turning or following.
  *
  * Usage: npx tsx scripts/train-policy.ts [generations=150] [workers=10]
  * Writes src/simulation/policy.json (best validation score so far).
